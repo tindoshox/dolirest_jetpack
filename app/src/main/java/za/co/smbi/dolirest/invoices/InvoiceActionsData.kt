@@ -1,6 +1,8 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.invoices
 
 import org.json.JSONObject
+import za.co.smbi.dolirest.workspace.ApiException
+import java.util.Base64
 import java.util.Locale
 
 /** Path Dolibarr's builddoc expects, relative to the invoice documents folder. */
@@ -8,7 +10,7 @@ fun invoiceDocumentPath(invoice: JSONObject): String {
     val ref = invoice.optString("ref").trim()
     if (ref.isEmpty()) throw ApiException("This invoice has no reference to locate its PDF.")
     val last = invoice.optString("last_main_doc").trim()
-    val relative = (if (last.isEmpty()) "$ref/$ref.pdf" else last).removePrefix("facture/")
+    val relative = (last.ifEmpty { "$ref/$ref.pdf" }).removePrefix("facture/")
     if (relative.startsWith("/") || relative.split("/").any { it == ".." }) {
         throw ApiException("Dolibarr returned an invalid invoice document path.")
     }
@@ -22,8 +24,9 @@ fun pdfBytesFromResponse(text: String): ByteArray {
         throw ApiException("Dolibarr returned an unexpected invoice PDF response.")
     if (!response.optString("content-type").equals("application/pdf", true))
         throw ApiException("The document returned for this invoice PDF is not a PDF.")
-    val bytes = try { java.util.Base64.getMimeDecoder().decode(response.getString("content")) }
-    catch (e: IllegalArgumentException) { throw ApiException("Dolibarr returned an invalid invoice PDF.") }
+    val bytes = try { Base64.getMimeDecoder().decode(response.getString("content")) }
+    catch (e: IllegalArgumentException) { throw ApiException("Dolibarr returned an invalid invoice PDF.")
+    }
     if (bytes.size < 5 || String(bytes, 0, 5, Charsets.US_ASCII) != "%PDF-") throw ApiException("Dolibarr returned an invalid invoice PDF.")
     return bytes
 }

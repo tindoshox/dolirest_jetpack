@@ -1,12 +1,17 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.workspace
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import androidx.core.content.edit
+import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
+import za.co.smbi.dolirest.BuildConfig
+import java.io.IOException
 import java.net.URI
 import java.net.URISyntaxException
 import java.net.URL
@@ -39,14 +44,25 @@ class CredentialStore(context: Context) {
         }.generateKey()
     }
 
+
+
     fun save(credentials: Credentials) {
-        val data = JSONObject().put("domain", credentials.domain)
-            .put("key", credentials.apiKey).put("pin", credentials.pin).toString()
+        val data = JSONObject()
+            .put("domain", credentials.domain)
+            .put("key", credentials.apiKey)
+            .put("pin", credentials.pin)
+            .toString()
+
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
+
         val value = cipher.iv + cipher.doFinal(data.toByteArray(Charsets.UTF_8))
-        check(preferences.edit().putString("credentials", Base64.encodeToString(value, Base64.NO_WRAP)).commit()) {
-            "Could not save credentials on this device."
+
+        preferences.edit(commit = true) {
+            putString(
+                "credentials",
+                Base64.encodeToString(value, Base64.NO_WRAP)
+            )
         }
     }
 
@@ -86,7 +102,7 @@ internal class RequestPacer(
                     sleep(remaining)
                 } catch (e: InterruptedException) {
                     Thread.currentThread().interrupt()
-                    throw kotlinx.coroutines.CancellationException("Sync request pacing interrupted.", e)
+                    throw CancellationException("Sync request pacing interrupted.", e)
                 }
             }
         }
@@ -143,8 +159,8 @@ class DolibarrApi private constructor(private val credentials: Credentials, priv
      * request and response bodies are only logged in debug builds.
      */
     private fun call(method: String, endpoint: String, query: String = "", body: JSONObject? = null): Pair<Int, String> =
-        if (pacer == null) callUnpaced(method, endpoint, query, body)
-        else pacer.run { callUnpaced(method, endpoint, query, body) }
+        pacer?.run { callUnpaced(method, endpoint, query, body) }
+            ?: callUnpaced(method, endpoint, query, body)
 
     private fun callUnpaced(method: String, endpoint: String, query: String, body: JSONObject?): Pair<Int, String> {
         val domain = validateDomain(credentials.domain)
@@ -178,7 +194,7 @@ class DolibarrApi private constructor(private val credentials: Credentials, priv
                 Log.w(TAG, summary + if (BuildConfig.DEBUG) " body=${text.take(LOG_LIMIT)}" else "")
             }
             return status to text
-        } catch (e: java.io.IOException) {
+        } catch (e: IOException) {
             Log.e(TAG, "<-- FAILED $method $endpoint after ${elapsed()} ms: ${e.javaClass.simpleName}: ${e.message}")
             throw e
         } finally {
@@ -206,7 +222,7 @@ class DolibarrApi private constructor(private val credentials: Credentials, priv
                 text.startsWith("{") -> JSONObject(text)
                 else -> throw ApiException("Dolibarr returned information the app could not read.")
             }
-        } catch (e: org.json.JSONException) {
+        } catch (e: JSONException) {
             Log.e(TAG, "Unreadable JSON from GET $endpoint: ${e.message}")
             throw ApiException("Dolibarr returned information the app could not read.")
         }

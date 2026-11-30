@@ -1,6 +1,11 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.invoices
 
 import org.json.JSONObject
+import za.co.smbi.dolirest.dashboard.invoiceStatus
+import za.co.smbi.dolirest.dashboard.invoiceStatusLabel
+import za.co.smbi.dolirest.dashboard.isOverdue
+import za.co.smbi.dolirest.dashboard.toMillis
+import za.co.smbi.dolirest.payments.totalPaymentAmount
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -27,7 +32,11 @@ fun withCustomerNames(invoices: List<JSONObject>, clients: List<JSONObject>): Li
 }
 
 internal fun invoiceDueMillis(row: JSONObject): Long? =
-    sequenceOf("date_lim_reglement", "date_limite", "duedate").mapNotNull { toMillis(row.opt(it)) }.firstOrNull()
+    sequenceOf(
+        "date_lim_reglement",
+        "date_limite",
+        "duedate"
+    ).firstNotNullOfOrNull { toMillis(row.opt(it)) }
 
 private fun sameLocalDay(first: Long, second: Long): Boolean {
     val a = Calendar.getInstance().apply { timeInMillis = first }
@@ -79,7 +88,7 @@ fun invoiceListTitle(row: JSONObject, lines: List<JSONObject>?, showProduct: Boo
 }
 
 fun invoiceRemaining(row: JSONObject): String =
-    row.txt("remaintopay").toDoubleOrNull()?.let { String.format(java.util.Locale.US, "%.2f", it) } ?: "—"
+    row.txt("remaintopay").toDoubleOrNull()?.let { String.format(Locale.US, "%.2f", it) } ?: "—"
 
 fun invoiceTotalValue(row: JSONObject): Double = row.txt("total_ttc", "total").toDoubleOrNull() ?: 0.0
 
@@ -95,7 +104,9 @@ fun invoiceOutstanding(invoice: JSONObject, payments: List<JSONObject>): Double 
     if (remaining != null && remaining.isFinite()) return remaining.coerceAtLeast(0.0)
     val paid = invoicePaidValue(invoice)
     if (paid != null) return (invoiceTotalValue(invoice) - paid).coerceAtLeast(0.0)
-    return (invoiceTotalValue(invoice) - totalPaymentAmount(paymentsForInvoice(invoice, payments))).coerceAtLeast(0.0)
+    return (invoiceTotalValue(invoice) - totalPaymentAmount(
+        paymentsForInvoice(invoice, payments)
+    )).coerceAtLeast(0.0)
 }
 
 data class PayableInvoice(val invoice: JSONObject, val outstanding: Double)

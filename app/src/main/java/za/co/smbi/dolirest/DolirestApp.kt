@@ -62,6 +62,43 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import za.co.smbi.dolirest.clients.ClientDetails
+import za.co.smbi.dolirest.clients.ClientForm
+import za.co.smbi.dolirest.clients.ClientList
+import za.co.smbi.dolirest.clients.invoicesForClient
+import za.co.smbi.dolirest.dashboard.DashboardIdentity
+import za.co.smbi.dolirest.dashboard.dashboardIdentity
+import za.co.smbi.dolirest.dashboard.invoiceAmount
+import za.co.smbi.dolirest.dashboard.invoiceStatus
+import za.co.smbi.dolirest.dashboard.invoicesNewestFirst
+import za.co.smbi.dolirest.dashboard.isOverdue
+import za.co.smbi.dolirest.dashboard.paymentsReceivedThisMonth
+import za.co.smbi.dolirest.invoices.InvoiceDetails
+import za.co.smbi.dolirest.invoices.InvoiceForm
+import za.co.smbi.dolirest.invoices.InvoiceList
+import za.co.smbi.dolirest.invoices.InvoiceOutcome
+import za.co.smbi.dolirest.invoices.invoiceBadgeLabel
+import za.co.smbi.dolirest.invoices.invoiceBadgeStatus
+import za.co.smbi.dolirest.invoices.payableInvoices
+import za.co.smbi.dolirest.invoices.withCustomerNames
+import za.co.smbi.dolirest.payments.InvoicePaymentPicker
+import za.co.smbi.dolirest.payments.PaymentForm
+import za.co.smbi.dolirest.payments.PaymentList
+import za.co.smbi.dolirest.payments.paymentMonthAt
+import za.co.smbi.dolirest.quotations.QuotationDetails
+import za.co.smbi.dolirest.quotations.QuotationForm
+import za.co.smbi.dolirest.quotations.QuotationList
+import za.co.smbi.dolirest.reports.Reports
+import za.co.smbi.dolirest.settings.AboutScreen
+import za.co.smbi.dolirest.settings.AppSettings
+import za.co.smbi.dolirest.settings.SettingsScreen
+import za.co.smbi.dolirest.settings.applyCase
+import za.co.smbi.dolirest.workspace.ApiException
+import za.co.smbi.dolirest.workspace.CredentialStore
+import za.co.smbi.dolirest.workspace.Credentials
+import za.co.smbi.dolirest.workspace.DolibarrApi
+import za.co.smbi.dolirest.workspace.OfflineCache
+import za.co.smbi.dolirest.workspace.SyncService
 import java.io.IOException
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -269,7 +306,9 @@ private fun ConnectScreen(notice: String?, onConnect: (Credentials) -> Unit) {
                 Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text("Connect your workspace", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
                     Text("Use your Dolibarr domain and API key to get started.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    OutlinedTextField(domain, { domain = applyCase(it.filterNot(Char::isWhitespace)) }, Modifier.fillMaxWidth().revealOnFocus(), label = { Text("Dolibarr domain *") },
+                    OutlinedTextField(domain, { domain =
+                        applyCase(it.filterNot(Char::isWhitespace))
+                    }, Modifier.fillMaxWidth().revealOnFocus(), label = { Text("Dolibarr domain *") },
                         placeholder = { Text("crm.example.com") }, supportingText = { Text("Enter the domain only — /api/index.php is added automatically.") },
                         singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next))
                     OutlinedTextField(key, { key = it }, Modifier.fillMaxWidth().revealOnFocus(), label = { Text("API key *") },
@@ -589,17 +628,34 @@ private fun WorkspaceScreen(
                             }
                         }
                         if (detail != null && selected.endpoint == "thirdparties") ClientDetails(
-                            detail!!, cache, refresh, syncing || refreshing, quotationsTab in tabs,
-                            { scopedRefresh { SyncService.refreshClient(api, cache, detail!!.optString("id")) } },
-                            { row -> select(invoicesTab); detail = row }, { row -> select(quotationsTab); detail = row },
-                            api, { m -> scope.launch { snackbar.showSnackbar(m) } },
+                            detail!!,
+                            cache,
+                            refresh,
+                            syncing || refreshing,
+                            quotationsTab in tabs,
+                            {
+                                scopedRefresh {
+                                    SyncService.refreshClient(
+                                        api,
+                                        cache,
+                                        detail!!.optString("id")
+                                    )
+                                }
+                            },
+                            { row -> select(invoicesTab); detail = row },
+                            { row -> select(quotationsTab); detail = row },
+                            api,
+                            { m -> scope.launch { snackbar.showSnackbar(m) } },
                             { party -> invoiceForm = party; creatingInvoice = true },
                             { party -> editingClient = party },
                             { party ->
                                 val id = party.optString("id")
                                 try {
                                     withContext(Dispatchers.IO) {
-                                        if (invoicesForClient(cache.readRows("invoices") ?: emptyList(), id).isNotEmpty())
+                                        if (invoicesForClient(
+                                                cache.readRows("invoices") ?: emptyList(), id
+                                            ).isNotEmpty()
+                                        )
                                             throw ApiException("This customer or supplier has invoices, so it cannot be deleted.")
                                         api.delete("thirdparties/$id")
                                         cache.deleteRow("thirdparties", id)
@@ -613,12 +669,14 @@ private fun WorkspaceScreen(
                                 }
                             },
                         )
-                        else if (detail != null && selected.endpoint == "invoices") InvoiceDetails(detail!!, cache, api, refresh,
+                        else if (detail != null && selected.endpoint == "invoices") InvoiceDetails(
+                            detail!!, cache, api, refresh,
                             onChanged = { refresh++ },
                             onDeleted = { detail = null; refresh++ },
                             onMessage = { m -> scope.launch { snackbar.showSnackbar(m) } },
                             onAddPayment = { inv, due -> paymentFor = inv to due })
-                        else if (detail != null && selected.endpoint == "proposals") QuotationDetails(detail!!, cache, api, refresh,
+                        else if (detail != null && selected.endpoint == "proposals") QuotationDetails(
+                            detail!!, cache, api, refresh,
                             onChanged = { refresh++ },
                             onDeleted = { detail = null; refresh++ },
                             onMessage = { m -> scope.launch { snackbar.showSnackbar(m) } })
@@ -631,23 +689,69 @@ private fun WorkspaceScreen(
                             onAddPayment = { invoice, due -> paymentFor = invoice to due },
                         )
                         else if (selected.endpoint == "thirdparties") listStateHolder.SaveableStateProvider(selected.endpoint) {
-                            ClientList(cache, refresh, refreshing, { scopedRefresh { SyncService.refreshEndpoint(api, cache, "thirdparties") } }, onAdd = { creatingClient = true }) { detail = it }
+                            ClientList(
+                                cache,
+                                refresh,
+                                refreshing,
+                                showStateFilter = settings.showStateFilter,
+                                {
+                                    scopedRefresh {
+                                        SyncService.refreshEndpoint(
+                                            api,
+                                            cache,
+                                            "thirdparties"
+                                        )
+                                    }
+                                },
+                                onAdd = { creatingClient = true }) { detail = it }
                         }
                         else if (selected.endpoint == "invoices") listStateHolder.SaveableStateProvider(selected.endpoint) {
-                            InvoiceList(cache, api, settings.showInvoiceProduct, refresh, syncing || refreshing,
-                                { scopedRefresh { SyncService.refreshEndpoint(api, cache, "invoices") } },
+                            InvoiceList(
+                                cache,
+                                api,
+                                settings.showInvoiceProduct,
+                                refresh,
+                                syncing || refreshing,
+                                {
+                                    scopedRefresh {
+                                        SyncService.refreshEndpoint(
+                                            api,
+                                            cache,
+                                            "invoices"
+                                        )
+                                    }
+                                },
                                 onAdd = { invoiceForm = null; creatingInvoice = true },
-                                onMessage = { m -> scope.launch { snackbar.showSnackbar(m) } }) { detail = it }
+                                onMessage = { m -> scope.launch { snackbar.showSnackbar(m) } }) {
+                                detail = it
+                            }
                         }
                         else if (selected.endpoint == "proposals") listStateHolder.SaveableStateProvider(selected.endpoint) {
-                            QuotationList(cache, refresh, syncing || refreshing,
-                                { scopedRefresh { SyncService.refreshEndpoint(api, cache, "proposals") } }, onAdd = { creatingQuotation = true }) { detail = it }
+                            QuotationList(
+                                cache, refresh, syncing || refreshing,
+                                {
+                                    scopedRefresh {
+                                        SyncService.refreshEndpoint(
+                                            api,
+                                            cache,
+                                            "proposals"
+                                        )
+                                    }
+                                }, onAdd = { creatingQuotation = true }) { detail = it }
                         }
                         else if (selected.endpoint == "paiements") listStateHolder.SaveableStateProvider(selected.endpoint) {
                             PaymentList(
                                 cache, api, refresh, syncing || refreshing,
                                 onAddPayment = { invoice, due -> paymentFor = invoice to due },
-                                onRefresh = { month -> scopedRefresh { SyncService.refreshPaymentMonth(api, cache, month) } },
+                                onRefresh = { month ->
+                                    scopedRefresh {
+                                        SyncService.refreshPaymentMonth(
+                                            api,
+                                            cache,
+                                            month
+                                        )
+                                    }
+                                },
                             )
                         }
                         else if (selected.endpoint == "reports") listStateHolder.SaveableStateProvider(selected.endpoint) {
@@ -663,65 +767,119 @@ private fun WorkspaceScreen(
     }
 
     if (about) AboutScreen { about = false }
-    else if (showSettings) SettingsScreen(settings, snackbar, onClose = { showSettings = false },
-        onEnableBiometric = ::enableBiometric, onAbout = { about = true }, onLogout = { confirmLogout = true })
-    else if (paymentFor != null) PaymentForm(api, paymentFor!!.first, paymentFor!!.second, onClose = { paymentFor = null }, onSaved = { id, paymentDate, dueError ->
-        val paidInvoice = paymentFor!!.first
-        paymentFor = null
-        scope.launch {
-            val failed = mutableListOf<String>()
-            withContext(Dispatchers.IO) {
-                runCatching { SyncService.refreshClientInvoices(api, cache, paidInvoice.optString("socid"), id) }
-                    .onFailure { failed += "invoice" }
-                runCatching { SyncService.syncInvoicePayments(api, cache, id) }.onFailure { failed += "payments" }
-                runCatching { SyncService.refreshPaymentMonth(api, cache, paymentMonthAt(paymentDate)) }
-                    .onFailure { failed += "payment month" }
+    else if (showSettings) SettingsScreen(
+        settings,
+        snackbar,
+        onClose = { showSettings = false },
+        onEnableBiometric = ::enableBiometric,
+        onAbout = { about = true },
+        onLogout = { confirmLogout = true })
+    else if (paymentFor != null) PaymentForm(
+        api,
+        paymentFor!!.first,
+        paymentFor!!.second,
+        onClose = { paymentFor = null },
+        onSaved = { id, paymentDate, dueError ->
+            val paidInvoice = paymentFor!!.first
+            paymentFor = null
+            scope.launch {
+                val failed = mutableListOf<String>()
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        SyncService.refreshClientInvoices(
+                            api,
+                            cache,
+                            paidInvoice.optString("socid"),
+                            id
+                        )
+                    }
+                        .onFailure { failed += "invoice" }
+                    runCatching {
+                        SyncService.syncInvoicePayments(
+                            api,
+                            cache,
+                            id
+                        )
+                    }.onFailure { failed += "payments" }
+                    runCatching {
+                        SyncService.refreshPaymentMonth(
+                            api, cache,
+                            paymentMonthAt(paymentDate)
+                        )
+                    }
+                        .onFailure { failed += "payment month" }
+                }
+                refresh++
+                val message = buildString {
+                    append("Payment recorded.")
+                    if (dueError != null) append(" Invoice due date could not be updated: $dueError. Do not resubmit the payment; update the invoice due date separately.")
+                    if (failed.isNotEmpty()) append(" The latest ${failed.joinToString(" and ")} could not be loaded. Sync again to refresh.")
+                }
+                snackbar.showSnackbar(
+                    message,
+                    duration = if (dueError != null) SnackbarDuration.Indefinite else SnackbarDuration.Short,
+                    actionLabel = if (dueError != null) "Dismiss" else null
+                )
             }
+        }) else if (creatingQuotation) QuotationForm(
+        api,
+        cache,
+        onClose = { creatingQuotation = false },
+        onDone = { created ->
+            creatingQuotation = false
             refresh++
-            val message = buildString {
-                append("Payment recorded.")
-                if (dueError != null) append(" Invoice due date could not be updated: $dueError. Do not resubmit the payment; update the invoice due date separately.")
-                if (failed.isNotEmpty()) append(" The latest ${failed.joinToString(" and ")} could not be loaded. Sync again to refresh.")
+            scope.launch {
+                snackbar.showSnackbar(
+                    if (created) "Quotation draft created."
+                    else "Quotation draft saved, but Dolibarr did not return its reference. Sync to update the quotation list."
+                )
             }
-            snackbar.showSnackbar(message, duration = if (dueError != null) SnackbarDuration.Indefinite else SnackbarDuration.Short,
-                actionLabel = if (dueError != null) "Dismiss" else null)
-        }
-    }) else if (creatingQuotation) QuotationForm(api, cache, onClose = { creatingQuotation = false }, onDone = { created ->
-        creatingQuotation = false
-        refresh++
-        scope.launch {
-            snackbar.showSnackbar(if (created) "Quotation draft created."
-            else "Quotation draft saved, but Dolibarr did not return its reference. Sync to update the quotation list.")
-        }
-        if (!created) runSync(manual = false)
-    }) else if (creatingInvoice) InvoiceForm(api, cache, invoiceForm, onClose = { creatingInvoice = false }, onDone = { outcome ->
-        creatingInvoice = false
-        refresh++
-        scope.launch {
-            snackbar.showSnackbar(when (outcome) {
-                InvoiceOutcome.DraftSaved -> "Invoice draft saved. You can review it in the invoice list."
-                InvoiceOutcome.DraftNeedsRefresh -> "Invoice draft saved, but Dolibarr did not return its reference. Sync to update the invoice list."
-                InvoiceOutcome.Validated -> "Invoice validated successfully."
-            })
-        }
-        if (outcome == InvoiceOutcome.DraftNeedsRefresh) runSync(manual = false)
-    }) else if (editingClient != null) ClientForm(api, cache, editingClient, onClose = { editingClient = null }, onSaved = { cached ->
-        val edited = editingClient
-        editingClient = null
-        refresh++
-        scope.launch { snackbar.showSnackbar("Client saved.") }
-        if (!cached) runSync(manual = false)
-        if (edited != null) scope.launch {
-            detail = withContext(Dispatchers.IO) {
-                cache.readRows("thirdparties")?.firstOrNull { it.optString("id") == edited.optString("id") } ?: edited
+            if (!created) runSync(manual = false)
+        }) else if (creatingInvoice) InvoiceForm(
+        api,
+        cache,
+        invoiceForm,
+        onClose = { creatingInvoice = false },
+        onDone = { outcome ->
+            creatingInvoice = false
+            refresh++
+            scope.launch {
+                snackbar.showSnackbar(
+                    when (outcome) {
+                        InvoiceOutcome.DraftSaved -> "Invoice draft saved. You can review it in the invoice list."
+                        InvoiceOutcome.DraftNeedsRefresh -> "Invoice draft saved, but Dolibarr did not return its reference. Sync to update the invoice list."
+                        InvoiceOutcome.Validated -> "Invoice validated successfully."
+                    }
+                )
             }
-        }
-    }) else if (creatingClient) ClientForm(api, cache, onClose = { creatingClient = false }, onSaved = { cached ->
-        creatingClient = false
-        refresh++
-        scope.launch { snackbar.showSnackbar("Client saved.") }
-        if (!cached) runSync(manual = false)
-    }) else if (useRail) content() else ModalNavigationDrawer(
+            if (outcome == InvoiceOutcome.DraftNeedsRefresh) runSync(manual = false)
+        }) else if (editingClient != null) ClientForm(
+        api,
+        cache,
+        editingClient,
+        onClose = { editingClient = null },
+        onSaved = { cached ->
+            val edited = editingClient
+            editingClient = null
+            refresh++
+            scope.launch { snackbar.showSnackbar("Client saved.") }
+            if (!cached) runSync(manual = false)
+            if (edited != null) scope.launch {
+                detail = withContext(Dispatchers.IO) {
+                    cache.readRows("thirdparties")
+                        ?.firstOrNull { it.optString("id") == edited.optString("id") } ?: edited
+                }
+            }
+        }) else if (creatingClient) ClientForm(
+        api,
+        cache,
+        onClose = { creatingClient = false },
+        onSaved = { cached ->
+            creatingClient = false
+            refresh++
+            scope.launch { snackbar.showSnackbar("Client saved.") }
+            if (!cached) runSync(manual = false)
+        }) else if (useRail) content() else ModalNavigationDrawer(
         drawerState = drawerState,
         gesturesEnabled = detail == null,
         drawerContent = {
@@ -811,8 +969,8 @@ private fun MetricCard(label: String, value: String, icon: ImageVector, accent: 
 private fun QuickAction(icon: ImageVector, title: String, subtitle: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Card(modifier.clickable(onClick = onClick), shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(46.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(14.dp)),
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(14.dp)),
                 contentAlignment = Alignment.Center) {
                 Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             }
@@ -891,7 +1049,10 @@ private fun Dashboard(
         withContext(Dispatchers.IO) {
             identity = dashboardIdentity(cache.readObject("company"), cache.readObject("user"))
             payments = cache.readRows("paiements") ?: emptyList()
-            invoices = withCustomerNames(cache.readRows("invoices") ?: emptyList(), cache.readRows("thirdparties") ?: emptyList())
+            invoices = withCustomerNames(
+                cache.readRows("invoices") ?: emptyList(),
+                cache.readRows("thirdparties") ?: emptyList()
+            )
         }
     }
     val list = invoices.orEmpty()
@@ -903,7 +1064,7 @@ private fun Dashboard(
             val wide = maxWidth >= 520.dp
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 22.dp, top = 14.dp, end = 22.dp, bottom = 30.dp)) {
                 WelcomeBanner(identity, syncing, onRefresh, lastSynced)
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(12.dp))
                 val metrics: List<@Composable (Modifier) -> Unit> = listOf(
                     { m -> MetricCard("Open invoices", "$open", Icons.Rounded.PendingActions, MaterialTheme.colorScheme.primary, m) },
                     { m -> MetricCard("Overdue", "$overdue", Icons.Rounded.Schedule, warmAccent, m) },
@@ -911,8 +1072,8 @@ private fun Dashboard(
                 )
                 if (wide) Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     metrics.forEach { it(Modifier.weight(1f).fillMaxHeight()) }
-                } else Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { metrics.forEach { it(Modifier.fillMaxWidth()) } }
-                Spacer(Modifier.height(28.dp))
+                } else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { metrics.forEach { it(Modifier.fillMaxWidth()) } }
+                Spacer(Modifier.height(12.dp))
                 SectionHeading("Shortcuts", "Jump back into your work")
                 Spacer(Modifier.height(12.dp))
                 val shortcuts: List<@Composable (Modifier) -> Unit> = listOf(
@@ -921,7 +1082,7 @@ private fun Dashboard(
                     { m -> QuickAction(Icons.Rounded.PersonAdd, "New client", "Add a customer or supplier", m) { onNewClient() } },
                 )
                 if (wide) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { shortcuts.forEach { it(Modifier.weight(1f)) } }
-                else Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { shortcuts.forEach { it(Modifier.fillMaxWidth()) } }
+                else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { shortcuts.forEach { it(Modifier.fillMaxWidth()) } }
                 if (showPaymentPicker) InvoicePaymentPicker(
                     invoices = payableInvoices(list, payments),
                     onDismiss = { showPaymentPicker = false },
@@ -930,7 +1091,7 @@ private fun Dashboard(
                         onAddPayment(option.invoice, option.outstanding)
                     },
                 )
-                Spacer(Modifier.height(28.dp))
+                Spacer(Modifier.height(12.dp))
                 SectionHeading("Recent invoices", "Latest invoices available on this device", "View all") { onSelect(invoicesTab) }
                 Spacer(Modifier.height(12.dp))
                 when {
@@ -963,7 +1124,10 @@ private fun Dashboard(
                                         Column(horizontalAlignment = Alignment.End) {
                                             Text(invoiceAmount(invoice), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
                                             Spacer(Modifier.height(5.dp))
-                                            StatusBadge(invoiceBadgeLabel(invoice), invoiceBadgeStatus(invoice))
+                                            StatusBadge(
+                                                invoiceBadgeLabel(invoice),
+                                                invoiceBadgeStatus(invoice)
+                                            )
                                         }
                                     },
                                 )

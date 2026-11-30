@@ -1,4 +1,4 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.clients
 
 import org.json.JSONObject
 
@@ -48,7 +48,7 @@ fun filterClients(rows: List<JSONObject>, search: String, stateId: String, party
             PartyFilter.Suppliers -> isSupplier(row)
             PartyFilter.All -> true
         }
-    }.sortedWith(compareBy<JSONObject>({ clientName(it).lowercase() }, { clientName(it) }, { it.str("id", "rowid") }))
+    }.sortedWith(compareBy({ clientName(it).lowercase() }, { clientName(it) }, { it.str("id", "rowid") }))
 
 data class StateOption(val id: String, val label: String)
 

@@ -1,4 +1,4 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.clients
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
@@ -20,6 +20,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import za.co.smbi.dolirest.workspace.DolibarrApi
+import za.co.smbi.dolirest.workspace.OfflineCache
+import za.co.smbi.dolirest.workspace.activeThirdParty
+import za.co.smbi.dolirest.settings.applyCase
+import za.co.smbi.dolirest.revealOnFocus
+import java.io.IOException
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -40,6 +46,7 @@ internal fun SuggestField(
             keyboardOptions = KeyboardOptions(imeAction = ime),
         )
         ExposedDropdownMenu(expanded && suggestions.isNotEmpty(), { expanded = false }) {
+
             suggestions.forEach { option ->
                 DropdownMenuItem(
                     text = {
@@ -56,10 +63,10 @@ internal fun SuggestField(
 }
 
 @Composable
-internal fun FormField(
-    value: String, onValueChange: (String) -> Unit, label: String, icon: ImageVector?,
+internal fun FormField( modifier: Modifier = Modifier,
+                        value: String, onValueChange: (String) -> Unit, label: String, icon: ImageVector?,
     keyboard: KeyboardType = KeyboardType.Text, ime: ImeAction = ImeAction.Next, error: String? = null,
-    modifier: Modifier = Modifier.fillMaxWidth(), readOnly: Boolean = false,
+   readOnly: Boolean = false,
 ) {
     OutlinedTextField(
         value, { onValueChange(if (keyboard == KeyboardType.Text) applyCase(it) else it) }, modifier.revealOnFocus(), singleLine = true, label = { Text(label) }, readOnly = readOnly,
@@ -101,11 +108,19 @@ fun ClientForm(api: DolibarrApi, cache: OfflineCache, initial: JSONObject? = nul
             places = cache.readRows("thirdparties") ?: emptyList()
             val company = cache.readObject("company")
             val home = if (initial != null) {
-                resolveCountryId(countries, partyText(initial, "country_id", "fk_pays", "country_code"))
+                resolveCountryId(
+                    countries,
+                    partyText(initial, "country_id", "fk_pays", "country_code")
+                )
             } else company?.let {
-                resolveCountryId(countries, it.optString("country_id")) ?: resolveCountryId(countries, it.optString("country_code"))
+                resolveCountryId(countries, it.optString("country_id")) ?: resolveCountryId(
+                    countries,
+                    it.optString("country_code")
+                )
             }
-            home?.let { id -> countryText = countries.firstOrNull { c -> c.optString("id") == id }?.let(::dictionaryLabel).orEmpty() }
+            home?.let { id -> countryText = countries.firstOrNull { c -> c.optString("id") == id }?.let(
+                ::dictionaryLabel
+            ).orEmpty() }
             val stateId = initial?.let { partyText(it, "state_id") }.orEmpty()
             if (stateId.isNotEmpty()) states.firstOrNull { it.optString("id") == stateId }?.let { stateText = dictionaryLabel(it) }
         }
@@ -113,13 +128,26 @@ fun ClientForm(api: DolibarrApi, cache: OfflineCache, initial: JSONObject? = nul
     }
 
     val countryId = countries.firstOrNull { dictionaryLabel(it).equals(countryText.trim(), true) }?.optString("id").orEmpty()
-    val countryStates = remember(states, countries, countryId) { statesForCountry(states, countries, countryId) }
+    val countryStates = remember(states, countries, countryId) {
+        statesForCountry(
+            states,
+            countries,
+            countryId
+        )
+    }
     val stateId = countryStates.firstOrNull { dictionaryLabel(it).equals(stateText.trim(), true) }?.optString("id").orEmpty()
     val addresses = remember(places) { places.map { it.optString("address").trim() }.filter { it.isNotEmpty() }.toSet() }
     val cities = remember(places) { places.map { it.optString("town").ifBlank { it.optString("city") }.trim() }.filter { it.isNotEmpty() }.toSet() }
     val dirty = if (initial != null) {
-        name != partyText(initial, "name", "nom") || address != partyText(initial, "address") || town != partyText(initial, "town") ||
-            phone != partyText(initial, "phone", "tel") || mobile != partyText(initial, "phone_mobile", "mobile") ||
+        name != partyText(initial, "name", "nom") || address != partyText(
+            initial,
+            "address"
+        ) || town != partyText(initial, "town") ||
+            phone != partyText(initial, "phone", "tel") || mobile != partyText(
+            initial,
+            "phone_mobile",
+            "mobile"
+        ) ||
             fax != partyText(initial, "fax") || email != partyText(initial, "email") || kind != partyKindOf(initial)
     } else name.isNotBlank() || address.isNotBlank() || town.isNotBlank() || phone.isNotBlank() ||
         mobile.isNotBlank() || fax.isNotBlank() || email.isNotBlank() || stateText.isNotBlank()
@@ -127,7 +155,20 @@ fun ClientForm(api: DolibarrApi, cache: OfflineCache, initial: JSONObject? = nul
     fun save() {
         submitted = true
         if (saving || validateClientName(name) != null || validateClientEmail(email) != null) return
-        val payload = clientPayload(ClientDraft(name, address, town, countryId, stateId, phone, mobile, fax, email, kind))
+        val payload = clientPayload(
+            ClientDraft(
+                name,
+                address,
+                town,
+                countryId,
+                stateId,
+                phone,
+                mobile,
+                fax,
+                email,
+                kind
+            )
+        )
         saving = true
         error = null
         scope.launch {
@@ -146,7 +187,7 @@ fun ClientForm(api: DolibarrApi, cache: OfflineCache, initial: JSONObject? = nul
                 }
                 onSaved(cached)
             } catch (e: Exception) {
-                error = if (e is java.io.IOException) "Could not reach Dolibarr. Check your internet connection and try again."
+                error = if (e is IOException) "Could not reach Dolibarr. Check your internet connection and try again."
                 else e.message ?: "Could not save this customer."
             } finally {
                 saving = false
@@ -177,7 +218,7 @@ fun ClientForm(api: DolibarrApi, cache: OfflineCache, initial: JSONObject? = nul
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                FormField(name, { name = it }, "Name *", Icons.Outlined.Business,
+                FormField(Modifier,name, { name = it }, "Name *", Icons.Outlined.Business,
                     error = if (submitted) validateClientName(name) else null)
                 SuggestField(address, { address = it }, "Address", Icons.Outlined.Home,
                     suggestLocationValues(address, addresses.filter { it != address.trim() }),
@@ -204,10 +245,10 @@ fun ClientForm(api: DolibarrApi, cache: OfflineCache, initial: JSONObject? = nul
                         states.isEmpty() -> "No cached states. Sync to load states."
                         else -> null
                     })
-                FormField(phone, { phone = it }, "Phone", Icons.Outlined.Phone, KeyboardType.Phone)
-                FormField(mobile, { mobile = it }, "Mobile", Icons.Outlined.PhoneAndroid, KeyboardType.Phone)
-                FormField(fax, { fax = it }, "Fax", Icons.Outlined.Print, KeyboardType.Phone)
-                FormField(email, { email = it }, "Email", Icons.Outlined.Email, KeyboardType.Email,
+                FormField(Modifier,phone, { phone = it }, "Phone", Icons.Outlined.Phone, KeyboardType.Phone)
+                FormField(Modifier,mobile, { mobile = it }, "Mobile", Icons.Outlined.PhoneAndroid, KeyboardType.Phone)
+                FormField(Modifier,fax, { fax = it }, "Fax", Icons.Outlined.Print, KeyboardType.Phone)
+                FormField(Modifier,email, { email = it }, "Email", Icons.Outlined.Email, KeyboardType.Email,
                     error = if (submitted) validateClientEmail(email) else null)
                 ExposedDropdownMenuBox(kindExpanded, { kindExpanded = it }) {
                     OutlinedTextField(

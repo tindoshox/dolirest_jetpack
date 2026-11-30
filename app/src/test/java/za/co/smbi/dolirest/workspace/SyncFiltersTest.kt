@@ -4,6 +4,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import za.co.smbi.dolirest.workspace.ApiException
+import za.co.smbi.dolirest.workspace.FETCH_PAGE_SIZE
+import za.co.smbi.dolirest.workspace.activeThirdParty
+import za.co.smbi.dolirest.workspace.forEachListPage
+import za.co.smbi.dolirest.workspace.modifiedSinceQuery
+import za.co.smbi.dolirest.workspace.syncQuery
 import java.net.URLDecoder
 
 class SyncFiltersTest {
@@ -38,7 +44,13 @@ class SyncFiltersTest {
         val query = syncQuery("setup/dictionary/states") + "&country=42"
         forEachListPage("setup/dictionary/states", query, fetch = { _, request ->
             queries.add(request)
-            JSONArray().apply { repeat(if (queries.size == 1) FETCH_PAGE_SIZE else 1) { put(JSONObject()) } }
+            JSONArray().apply {
+                repeat(if (queries.size == 1) FETCH_PAGE_SIZE else 1) {
+                    put(
+                        JSONObject()
+                    )
+                }
+            }
         }) { lengths.add(it.length()) }
         assertEquals(listOf(FETCH_PAGE_SIZE, 1), lengths)
         assertEquals(listOf("?limit=1000&page=0$query", "?limit=1000&page=1$query"), queries)

@@ -1,7 +1,8 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.quotations
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -24,8 +25,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import za.co.smbi.dolirest.SectionHeading
+import za.co.smbi.dolirest.StatusBadge
+import za.co.smbi.dolirest.clients.quotationStatusLabel
+import za.co.smbi.dolirest.errorText
+import za.co.smbi.dolirest.invoices.invoiceLineView
+import za.co.smbi.dolirest.invoices.money
+import za.co.smbi.dolirest.invoices.pdfBytesFromResponse
+import za.co.smbi.dolirest.invoices.pdfFileName
+import za.co.smbi.dolirest.invoices.withCustomerNames
+import za.co.smbi.dolirest.workspace.DolibarrApi
+import za.co.smbi.dolirest.workspace.OfflineCache
+import za.co.smbi.dolirest.workspace.SyncService
+import java.io.IOException
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun QuotationDetails(
     quotation: JSONObject, cache: OfflineCache, api: DolibarrApi, refresh: Int,
@@ -65,7 +78,11 @@ fun QuotationDetails(
         error = null
         withContext(Dispatchers.IO) {
             val clients = cache.readRows("thirdparties") ?: emptyList()
-            val cached = withCustomerNames((cache.readRows("proposals") ?: emptyList()).filter { it.optString("id") == id }, clients)
+            val cached = withCustomerNames(
+                (cache.readRows(
+                    "proposals"
+                ) ?: emptyList()).filter { it.optString("id") == id }, clients
+            )
                 .firstOrNull() ?: quotation
             current = cached
             if (id.toIntOrNull() != null) {
@@ -77,7 +94,7 @@ fun QuotationDetails(
                         lines = List(array.length()) { array.optJSONObject(it) }.filterNotNull()
                     }
                 } catch (e: Exception) {
-                    android.util.Log.e("DolirestHttp", "Quotation $id refresh failed: ${e.javaClass.simpleName}: ${e.message}", e)
+                    Log.e("DolirestHttp", "Quotation $id refresh failed: ${e.javaClass.simpleName}: ${e.message}", e)
                     error = "Could not refresh this quotation. Showing saved data."
                 }
             }
@@ -85,15 +102,22 @@ fun QuotationDetails(
         loading = false
     }
 
-    fun failure(e: Exception) = if (e is java.io.IOException) "Could not reach Dolibarr. Check your internet connection and try again." else errorText(e)
+    fun failure(e: Exception) = if (e is IOException) "Could not reach Dolibarr. Check your internet connection and try again." else errorText(
+        e
+    )
 
     fun downloadPdf() {
         busy = "pdf"
         scope.launch {
             try {
                 val bytes = withContext(Dispatchers.IO) {
-                    pdfBytesFromResponse(api.send("PUT", "documents/builddoc",
-                        JSONObject().put("modulepart", "propal").put("original_file", quotationDocumentPath(current))))
+                    pdfBytesFromResponse(
+                        api.send(
+                            "PUT", "documents/builddoc",
+                            JSONObject().put("modulepart", "propal")
+                                .put("original_file", quotationDocumentPath(current))
+                        )
+                    )
                 }
                 pdfBytes = bytes
                 pdfSaver.launch(pdfFileName(current) + ".pdf")
@@ -151,7 +175,12 @@ fun QuotationDetails(
                     HorizontalDivider(Modifier.padding(vertical = 14.dp))
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text("Total Amount", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                        Text(money(quotationTotal(current)), style = MaterialTheme.typography.titleLarge,
+                        Text(
+                            money(
+                                quotationTotal(
+                                    current
+                                )
+                            ), style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
                     }
                     Spacer(Modifier.height(16.dp))

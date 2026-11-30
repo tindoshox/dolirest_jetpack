@@ -7,17 +7,26 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import za.co.smbi.dolirest.invoices.localToPicker
+import za.co.smbi.dolirest.invoices.pdfBytesFromResponse
+import za.co.smbi.dolirest.invoices.pickerToLocal
+import za.co.smbi.dolirest.invoices.startOfToday
+import za.co.smbi.dolirest.reports.DateField
+import za.co.smbi.dolirest.reports.reportDateText
+import za.co.smbi.dolirest.workspace.ApiException
+import za.co.smbi.dolirest.workspace.DolibarrApi
 
 fun statementPayload(socid: String, startMillis: Long, endMillis: Long): JSONObject {
     if (startMillis > endMillis) throw ApiException("The start date must not be after the end date.")
-    return JSONObject().put("socid", socid).put("startdate", reportDateText(startMillis)).put("enddate", reportDateText(endMillis))
+    return JSONObject().put("socid", socid).put("startdate", reportDateText(startMillis)).put("enddate",
+        reportDateText(endMillis)
+    )
 }
 
 fun statementFileName(response: String, fallback: String): String {

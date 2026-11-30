@@ -1,4 +1,4 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.invoices
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -8,6 +8,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.outlined.*
@@ -18,6 +19,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -26,7 +28,23 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.net.URLEncoder
+import za.co.smbi.dolirest.workspace.DolibarrApi
+import za.co.smbi.dolirest.workspace.OfflineCache
+import za.co.smbi.dolirest.SectionHeading
+import za.co.smbi.dolirest.StatusBadge
+import za.co.smbi.dolirest.workspace.SyncService
+import za.co.smbi.dolirest.clients.SuggestField
+import za.co.smbi.dolirest.dashboard.invoiceStatus
+import za.co.smbi.dolirest.dashboard.isOverdue
+import za.co.smbi.dolirest.errorText
+import za.co.smbi.dolirest.payments.hasPaymentTypeIdentifier
+import za.co.smbi.dolirest.payments.paymentAmount
+import za.co.smbi.dolirest.payments.paymentDate
+import za.co.smbi.dolirest.payments.paymentNumber
+import za.co.smbi.dolirest.payments.paymentType
+import za.co.smbi.dolirest.payments.paymentTypeLabel
+import za.co.smbi.dolirest.payments.withPaymentRelations
+import java.io.IOException
 
 @Composable
 private fun AmountLine(label: String, value: Double?, emphasize: Boolean = false) {
@@ -45,7 +63,6 @@ private fun TextCard(text: String) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun InvoiceDetails(
     invoice: JSONObject, cache: OfflineCache, api: DolibarrApi, refresh: Int,
@@ -86,7 +103,10 @@ fun InvoiceDetails(
     val id = invoice.optString("id")
 
     LaunchedEffect(id, payments) {
-        if (payments.none { paymentTypeLabel(it, paymentTypes) == null && hasPaymentTypeIdentifier(it) }) return@LaunchedEffect
+        if (payments.none { paymentTypeLabel(it, paymentTypes) == null && hasPaymentTypeIdentifier(
+                it
+            )
+            }) return@LaunchedEffect
         val saved = withContext(Dispatchers.IO) { cache.readRows("payment_types").orEmpty() }
         paymentTypes = saved
         if (payments.none { paymentTypeLabel(it, saved) == null && hasPaymentTypeIdentifier(it) }) return@LaunchedEffect
@@ -106,7 +126,7 @@ fun InvoiceDetails(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            android.util.Log.w("DolirestHttp", "Could not refresh payment type labels.", e)
+            Log.w("DolirestHttp", "Could not refresh payment type labels.", e)
             paymentTypesError = true
         }
     }
@@ -117,9 +137,15 @@ fun InvoiceDetails(
         val cached = withContext(Dispatchers.IO) {
             val clients = cache.readRows("thirdparties") ?: emptyList()
             val invoices = cache.readRows("invoices") ?: emptyList()
-            val cachedInvoice = withCustomerNames(invoices.filter { it.optString("id") == id }, clients).firstOrNull() ?: invoice
+            val cachedInvoice = withCustomerNames(
+                invoices.filter { it.optString("id") == id },
+                clients
+            ).firstOrNull() ?: invoice
             val savedPayments = (if (id.toLongOrNull()?.let { it > 0 } == true) cache.readInvoicePayments(id) else null)
-                ?: paymentsForInvoice(cachedInvoice, cache.readRows("paiements").orEmpty())
+                ?: paymentsForInvoice(
+                    cachedInvoice,
+                    cache.readRows("paiements").orEmpty()
+                )
             val allPayments = withPaymentRelations(savedPayments, clients, invoices)
             Triple(cachedInvoice, clients, allPayments) to
                 if (id.toLongOrNull()?.let { it > 0 } == true) cache.readInvoiceLines(id) else null
@@ -127,7 +153,10 @@ fun InvoiceDetails(
         val (data, savedLines) = cached
         current = data.first
         lines = savedLines
-        payments = paymentsForInvoice(data.first, data.third)
+        payments = paymentsForInvoice(
+            data.first,
+            data.third
+        )
         if (id.toLongOrNull()?.let { it > 0 } == true) {
             try {
                 val live = withContext(Dispatchers.IO) { SyncService.refreshInvoice(api, cache, id) }
@@ -135,18 +164,25 @@ fun InvoiceDetails(
                 val liveLines = live.getJSONArray("lines")
                 lines = List(liveLines.length()) { liveLines.getJSONObject(it) }
                 current = merged
-                payments = paymentsForInvoice(merged, data.third)
+                payments = paymentsForInvoice(
+                    merged,
+                    data.third
+                )
                 val fresh = withContext(Dispatchers.IO) {
                     SyncService.syncInvoicePayments(api, cache, id)
                     val invoices = cache.readRows("invoices") ?: emptyList()
-                    val rows = withPaymentRelations(cache.readInvoicePayments(id).orEmpty(), data.second, invoices)
+                    val rows = withPaymentRelations(
+                        cache.readInvoicePayments(id).orEmpty(),
+                        data.second,
+                        invoices
+                    )
                     paymentsForInvoice(merged, rows)
                 }
                 payments = fresh
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                android.util.Log.e("DolirestHttp", "Invoice $id refresh failed: ${e.javaClass.simpleName}: ${e.message}", e)
+                Log.e("DolirestHttp", "Invoice $id refresh failed: ${e.javaClass.simpleName}: ${e.message}", e)
                 error = "Could not refresh this invoice or its payments. Showing saved data."
             }
         }
@@ -155,15 +191,22 @@ fun InvoiceDetails(
 
     val isDraft = invoiceStatus(current) == "0"
 
-    fun failure(e: Exception) = if (e is java.io.IOException) "Could not reach Dolibarr. Check your internet connection and try again." else errorText(e)
+    fun failure(e: Exception) = if (e is IOException) "Could not reach Dolibarr. Check your internet connection and try again." else errorText(
+        e
+    )
 
     fun downloadPdf() {
         busy = "pdf"
         scope.launch {
             try {
                 val bytes = withContext(Dispatchers.IO) {
-                    pdfBytesFromResponse(api.send("PUT", "documents/builddoc",
-                        JSONObject().put("modulepart", "invoice").put("original_file", invoiceDocumentPath(current))))
+                    pdfBytesFromResponse(
+                        api.send(
+                            "PUT", "documents/builddoc",
+                            JSONObject().put("modulepart", "invoice")
+                                .put("original_file", invoiceDocumentPath(current))
+                        )
+                    )
                 }
                 pdfBytes = bytes
                 pdfSaver.launch(pdfFileName(current) + ".pdf")
@@ -196,7 +239,11 @@ fun InvoiceDetails(
                 val list = withContext(Dispatchers.IO) {
                     warehouseLabels(runCatching {
                         val rows = mutableListOf<JSONObject>()
-                        api.forEachPage("warehouses") { page -> for (i in 0 until page.length()) rows.add(page.getJSONObject(i)) }
+                        api.forEachPage("warehouses") { page ->
+                            for (i in 0 until page.length()) rows.add(
+                                page.getJSONObject(i)
+                            )
+                        }
                         rows.toList()
                     }.getOrNull() ?: cache.readRows("warehouses") ?: emptyList())
                 }
@@ -234,7 +281,8 @@ fun InvoiceDetails(
             } catch (e: Exception) { onMessage(failure(e)); busy = null }
         }
     }
-    val outstanding = invoiceOutstanding(current, payments)
+    val outstanding =
+        invoiceOutstanding(current, payments)
     val due = formattedInvoiceDueDate(current)
     val date = formattedInvoiceDate(current)
 
@@ -248,7 +296,12 @@ fun InvoiceDetails(
                     Text(current.optString("thirdparty_name").ifBlank { "Third party ${current.optString("socid")}" },
                         style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
                     Spacer(Modifier.height(12.dp))
-                    StatusBadge(invoiceBadgeLabel(current), invoiceBadgeStatus(current))
+                    StatusBadge(
+                        invoiceBadgeLabel(
+                            current
+                        ),
+                        invoiceBadgeStatus(current)
+                    )
                     if (date.isNotEmpty()) {
                         Spacer(Modifier.height(12.dp))
                         Text("Invoice date: $date")
@@ -256,12 +309,16 @@ fun InvoiceDetails(
                     if (invoiceStatus(current) == "1" && due.isNotEmpty()) {
                         Spacer(Modifier.height(4.dp))
                         val overdue = isOverdue(current)
-                        Text("Due date: $due", color = if (overdue) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified,
+                        Text("Due date: $due", color = if (overdue) MaterialTheme.colorScheme.error else Color.Unspecified,
                             fontWeight = if (overdue) FontWeight.Bold else null)
                     }
                     Spacer(Modifier.height(16.dp))
-                    AmountLine("Invoice total", invoiceTotalValue(current))
-                    AmountLine("Total paid", invoicePaidValue(current))
+                    AmountLine("Invoice total",
+                        invoiceTotalValue(current)
+                    )
+                    AmountLine("Total paid",
+                        invoicePaidValue(current)
+                    )
                     HorizontalDivider(Modifier.padding(vertical = 12.dp))
                     AmountLine("Outstanding", outstanding, emphasize = true)
                     Spacer(Modifier.height(16.dp))
@@ -301,13 +358,17 @@ fun InvoiceDetails(
                 }
             }
             Spacer(Modifier.height(20.dp))
-            SectionHeading("Invoice lines", lines?.let { "${it.size} item${if (it.size == 1) "" else "s"}" } ?: "")
+            SectionHeading(
+                "Invoice lines",
+                lines?.let { "${it.size} item${if (it.size == 1) "" else "s"}" } ?: "")
             Spacer(Modifier.height(8.dp))
             val displayedLines = lines
             when {
                 displayedLines == null -> TextCard(if (loading) "Loading line items…" else "Line items are not available offline.")
                 displayedLines.isEmpty() -> TextCard("No line items found for this invoice.")
-                else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { displayedLines.forEach { LineCard(invoiceLineView(it)) } }
+                else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { displayedLines.forEach { LineCard(
+                    invoiceLineView(it)
+                ) } }
             }
             Spacer(Modifier.height(20.dp))
             SectionHeading("Payments", "${payments.size} associated")
@@ -323,13 +384,16 @@ fun InvoiceDetails(
                         Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(paymentDate(p) ?: "—", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1)
                             Spacer(Modifier.width(8.dp))
-                            Text(paymentTypeLabel(p, paymentTypes) ?: paymentType(p), Modifier.weight(1f),
+                            Text(
+                                paymentTypeLabel(p, paymentTypes) ?: paymentType(p), Modifier.weight(1f),
                                 style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Spacer(Modifier.width(8.dp))
-                            Text(paymentNumber(p), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                            Text(
+                                paymentNumber(p), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Spacer(Modifier.width(8.dp))
-                            Text(paymentAmount(p), Modifier.weight(1f), maxLines = 1, textAlign = TextAlign.End,
+                            Text(
+                                paymentAmount(p), Modifier.weight(1f), maxLines = 1, textAlign = TextAlign.End,
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     }
@@ -363,9 +427,17 @@ fun InvoiceDetails(
             onDismissRequest = { warehouses = null },
             title = { Text("Select warehouse for validation") },
             text = {
-                SuggestField(text, { text = it; chosen = null }, "Warehouse", Icons.Outlined.Warehouse,
-                    list.map { it.second }.filter { text.isBlank() || it.contains(text.trim(), true) }, showSimilar = false,
-                    onPick = { picked -> text = picked; chosen = list.firstOrNull { it.second == picked }?.first })
+                SuggestField(
+                    text,
+                    { text = it; chosen = null },
+                    "Warehouse",
+                    Icons.Outlined.Warehouse,
+                    list.map { it.second }
+                        .filter { text.isBlank() || it.contains(text.trim(), true) },
+                    showSimilar = false,
+                    onPick = { picked ->
+                        text = picked; chosen = list.firstOrNull { it.second == picked }?.first
+                    })
             },
             confirmButton = { TextButton(enabled = chosen != null, onClick = { val w = chosen!!; warehouses = null; validateWith(w) }) { Text("Validate invoice") } },
             dismissButton = { TextButton(onClick = { warehouses = null }) { Text("Cancel") } },

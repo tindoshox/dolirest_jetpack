@@ -1,4 +1,4 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.invoices
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
@@ -22,11 +22,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import za.co.smbi.dolirest.clients.FormField
+import za.co.smbi.dolirest.clients.SuggestField
+import za.co.smbi.dolirest.workspace.ApiException
+import za.co.smbi.dolirest.workspace.DolibarrApi
+import za.co.smbi.dolirest.workspace.OfflineCache
+import za.co.smbi.dolirest.workspace.SyncService
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.collections.plus
 
 enum class InvoiceOutcome { Validated, DraftSaved, DraftNeedsRefresh }
 
@@ -54,9 +61,10 @@ internal fun localToPicker(millis: Long): Long {
     }.timeInMillis
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 internal object PastAndPresentDates : SelectableDates {
-    override fun isSelectableDate(utcTimeMillis: Long): Boolean = !isFutureDate(pickerToLocal(utcTimeMillis))
+    override fun isSelectableDate(utcTimeMillis: Long): Boolean = !isFutureDate(
+        pickerToLocal(utcTimeMillis)
+    )
     override fun isSelectableYear(year: Int): Boolean = year <= Calendar.getInstance().get(Calendar.YEAR)
 }
 
@@ -74,12 +82,16 @@ fun InvoiceForm(
 
     var customer by remember { mutableStateOf(initialCustomer) }
     var customerText by remember { mutableStateOf(initialCustomer?.let(::customerLabel).orEmpty()) }
-    var invoiceDate by remember { mutableStateOf(startOfToday()) }
-    var dueDate by remember { mutableStateOf(startOfToday() + 30 * DAY) }
+    var invoiceDate by remember { mutableLongStateOf(startOfToday()) }
+    var dueDate by remember { mutableLongStateOf(startOfToday() + 30 * DAY) }
     var datePicker by remember { mutableStateOf<String?>(null) }
     var reference by remember { mutableStateOf("") }
     var nextKey by remember { mutableLongStateOf(1) }
-    var lines by remember { mutableStateOf(listOf(InvoiceLineDraft(0))) }
+    var lines by remember { mutableStateOf(listOf(
+        InvoiceLineDraft(
+            0
+        )
+    )) }
     var submitted by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
@@ -89,8 +101,12 @@ fun InvoiceForm(
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
-            customers = eligibleCustomers(cache.readRows("thirdparties") ?: emptyList())
-            products = eligibleProducts(cache.readRows("products") ?: emptyList())
+            customers = eligibleCustomers(
+                cache.readRows("thirdparties") ?: emptyList()
+            )
+            products = eligibleProducts(
+                cache.readRows("products") ?: emptyList()
+            )
             productsEnabled = (cache.readModules() ?: emptyList()).any { it == "product" || it == "products" }
         }
         loading = false
@@ -119,7 +135,11 @@ fun InvoiceForm(
                 }
                 InvoiceOutcome.Validated
             } catch (e: Exception) {
-                error = "The draft was saved, but could not be validated. ${errorText(e)}"
+                error = "The draft was saved, but could not be validated. ${
+                    _root_ide_package_.za.co.smbi.dolirest.errorText(
+                        e
+                    )
+                }"
                 InvoiceOutcome.DraftSaved
             }
             cacheInvoice(id)
@@ -133,26 +153,43 @@ fun InvoiceForm(
     fun submit() {
         submitted = true
         val selected = customer
-        if (working || selected == null || isFutureDate(invoiceDate) || dueDate < invoiceDate || lines.any(::lineErrors)) return
+        if (working || selected == null || isFutureDate(
+                invoiceDate
+            ) || dueDate < invoiceDate || lines.any(::lineErrors)) return
         val payload = try {
-            invoiceDraftPayload(selected.optString("id"), invoiceDate, dueDate, reference, lines.map(::invoiceLinePayload))
+            invoiceDraftPayload(
+                selected.optString("id"),
+                invoiceDate,
+                dueDate,
+                reference,
+                lines.map(::invoiceLinePayload)
+            )
         } catch (e: ApiException) { error = e.message; return }
         working = true
         error = null
         scope.launch {
             try {
-                val id = withContext(Dispatchers.IO) { recordIdFromResponse(api.send("POST", "invoices", payload)) }
+                val id = withContext(Dispatchers.IO) {
+                    recordIdFromResponse(
+                        api.send("POST", "invoices", payload)
+                    )
+                }
                 if (id == null) { working = false; onDone(InvoiceOutcome.DraftNeedsRefresh); return@launch }
                 cacheInvoice(id)
                 if (!needsWarehouse(payload)) { validate(id, 0); return@launch }
                 val list = withContext(Dispatchers.IO) {
                     warehouseLabels(runCatching {
                         val rows = mutableListOf<JSONObject>()
-                        api.forEachPage("warehouses") { page -> for (i in 0 until page.length()) rows.add(page.getJSONObject(i)) }
+                        api.forEachPage("warehouses") { page ->
+                            for (i in 0 until page.length()) rows.add(
+                                page.getJSONObject(i)
+                            )
+                        }
                         rows.toList()
                     }.getOrNull() ?: cache.readRows("warehouses") ?: emptyList())
                 }
-                val preferred = preferredWarehouse(lines)?.takeIf { p -> list.isEmpty() || list.any { it.first == p } }
+                val preferred = preferredWarehouse(lines)
+                    ?.takeIf { p -> list.isEmpty() || list.any { it.first == p } }
                 when {
                     preferred != null -> validate(id, preferred)
                     list.size == 1 -> validate(id, list.first().first)
@@ -161,7 +198,7 @@ fun InvoiceForm(
                 }
             } catch (e: Exception) {
                 error = if (e is java.io.IOException) "Could not reach Dolibarr. Check your internet connection and try again."
-                else errorText(e)
+                else _root_ide_package_.za.co.smbi.dolirest.errorText(e)
                 working = false
             }
         }
@@ -199,7 +236,12 @@ fun InvoiceForm(
                         if (customer != null && customerLabel(customer!!) != text) customer = null
                     },
                     "Search customers *", Icons.Outlined.Person,
-                    labels.filter { customerText.isBlank() || it.contains(customerText.trim(), true) }.take(50),
+                    labels.filter {
+                        customerText.isBlank() || it.contains(
+                            customerText.trim(),
+                            true
+                        )
+                    }.take(50),
                     error = if (submitted && customer == null) "Choose a customer from the list." else null,
                     onPick = { picked ->
                         customerText = picked
@@ -224,7 +266,12 @@ fun InvoiceForm(
                     Text("Invoice date cannot be in the future.", color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall)
                 }
-                FormField(reference, { reference = it }, "Customer reference (optional)", Icons.Outlined.Tag)
+                FormField(Modifier,
+                    reference,
+                    { reference = it },
+                    "Customer reference (optional)",
+                    Icons.Outlined.Tag
+                )
 
                 Text("Invoice lines", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 if (loading.not() && products.isEmpty()) Text(
@@ -239,12 +286,19 @@ fun InvoiceForm(
                             onRemove = { lines = lines.filter { it.key != line.key } })
                     }
                 }
-                OutlinedButton({ lines = lines + InvoiceLineDraft(nextKey++) }, Modifier.align(Alignment.Start)) {
+                OutlinedButton({ lines = lines + InvoiceLineDraft(
+                    nextKey++
+                )
+                }, Modifier.align(Alignment.Start)) {
                     Icon(Icons.Outlined.Add, contentDescription = null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Add another line")
                 }
-                Text("Estimated total including tax: ${money(estimatedTotal(lines))}", Modifier.fillMaxWidth(),
+                Text("Estimated total including tax: ${
+                    money(
+                        estimatedTotal(lines)
+                    )
+                }", Modifier.fillMaxWidth(),
                     textAlign = TextAlign.End, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(24.dp))
             }
@@ -289,10 +343,17 @@ fun InvoiceForm(
             onDismissRequest = {},
             title = { Text("Select warehouse for validation") },
             text = {
-                SuggestField(text, { text = it; chosen = null }, "Warehouse", Icons.Outlined.Warehouse,
-                    list.map { it.second }.filter { text.isBlank() || it.contains(text.trim(), true) },
+                SuggestField(
+                    text,
+                    { text = it; chosen = null },
+                    "Warehouse",
+                    Icons.Outlined.Warehouse,
+                    list.map { it.second }
+                        .filter { text.isBlank() || it.contains(text.trim(), true) },
                     showSimilar = false,
-                    onPick = { picked -> text = picked; chosen = list.firstOrNull { it.second == picked }?.first })
+                    onPick = { picked ->
+                        text = picked; chosen = list.firstOrNull { it.second == picked }?.first
+                    })
             },
             confirmButton = {
                 TextButton(enabled = chosen != null, onClick = { validate(pendingInvoice!!, chosen!!) }) { Text("Validate invoice") }
@@ -331,29 +392,79 @@ internal fun InvoiceLineEditor(
                 val labels = products.map(::productLabel)
                 SuggestField(
                     line.productText,
-                    { text -> onChange { it.copy(productText = text, product = if (it.product != null && productLabel(it.product) != text) null else it.product) } },
+                    { text ->
+                        onChange {
+                            it.copy(
+                                productText = text,
+                                product = if (it.product != null && productLabel(it.product) != text) null else it.product
+                            )
+                        }
+                    },
                     "Search saved products (optional)", Icons.Outlined.Inventory2,
-                    labels.filter { line.productText.isBlank() || it.contains(line.productText.trim(), true) }.take(30),
+                    labels.filter {
+                        line.productText.isBlank() || it.contains(
+                            line.productText.trim(),
+                            true
+                        )
+                    }.take(30),
                     showSimilar = false,
                     onPick = { picked ->
-                        products.firstOrNull { productLabel(it) == picked }?.let { p -> onChange { applyProduct(it, p) } }
+                        products.firstOrNull { productLabel(it) == picked }
+                            ?.let { p -> onChange {
+                                applyProduct(
+                                    it,
+                                    p
+                                )
+                            } }
                     },
                 )
             }
-            FormField(line.description, { text -> onChange { it.copy(description = text) } }, "Description *", null,
-                error = if (submitted) validateDescription(line.description) else null)
+            FormField(Modifier,
+                line.description,
+                { text -> onChange { it.copy(description = text) } },
+                "Description *",
+                null,
+                error = if (submitted) validateDescription(
+                    line.description
+                ) else null
+            )
             if (line.product == null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Item type:")
                 FilterChip(line.type == 1, { onChange { it.copy(type = 1) } }, { Text("Service") })
                 FilterChip(line.type == 0, { onChange { it.copy(type = 0) } }, { Text("Product") })
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-                FormField(line.quantity, { text -> onChange { it.copy(quantity = text) } }, "Quantity *", null,
-                    KeyboardType.Decimal, error = if (submitted) validateQuantity(line.quantity) else null, modifier = Modifier.weight(1f))
-                FormField(line.price, { text -> onChange { it.copy(price = text) } }, "Unit price *", null,
-                    KeyboardType.Decimal, error = if (submitted) validatePrice(line.price) else null, modifier = Modifier.weight(1.4f))
-                FormField(line.tax, { text -> onChange { it.copy(tax = text) } }, "Tax % *", null,
-                    KeyboardType.Decimal, ime = ImeAction.Done, error = if (submitted) validateTax(line.tax) else null, modifier = Modifier.weight(1f))
+                FormField(
+                    modifier = Modifier.weight(1f),
+                    line.quantity,
+                    { text -> onChange { it.copy(quantity = text) } },
+                    "Quantity *",
+                    null,
+                    KeyboardType.Decimal,
+                    error = if (submitted) validateQuantity(
+                        line.quantity
+                    ) else null,
+
+                )
+                FormField(
+                    modifier = Modifier.weight(1.4f),
+                    line.price,
+                    { text -> onChange { it.copy(price = text) } },
+                    "Unit price *",
+                    null,
+                    KeyboardType.Decimal,
+                    error = if (submitted) validatePrice(line.price) else null
+                )
+                FormField(
+                    modifier = Modifier.weight(1f),
+                    line.tax,
+                    { text -> onChange { it.copy(tax = text) } },
+                    "Tax % *",
+                    null,
+                    KeyboardType.Decimal,
+                    ime = ImeAction.Done,
+                    error = if (submitted) validateTax(line.tax) else null
+                )
             }
         }
     }

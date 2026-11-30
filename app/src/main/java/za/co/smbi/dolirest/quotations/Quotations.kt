@@ -1,4 +1,4 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.quotations
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,8 +25,13 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import za.co.smbi.dolirest.StatusBadge
+import za.co.smbi.dolirest.clients.quotationStatusLabel
+import za.co.smbi.dolirest.invoices.money
+import za.co.smbi.dolirest.invoices.withCustomerNames
+import za.co.smbi.dolirest.settings.applyCase
+import za.co.smbi.dolirest.workspace.OfflineCache
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuotationList(cache: OfflineCache, refresh: Int, refreshing: Boolean, onRefresh: () -> Unit, onAdd: () -> Unit, onOpen: (JSONObject) -> Unit) {
     var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -35,7 +40,12 @@ fun QuotationList(cache: OfflineCache, refresh: Int, refreshing: Boolean, onRefr
     var filter by remember { mutableStateOf(QuotationFilter.All) }
     LaunchedEffect(cache, refresh) {
         rows = withContext(Dispatchers.IO) {
-            sortQuotationsByDate(withCustomerNames(cache.readRows("proposals") ?: emptyList(), cache.readRows("thirdparties") ?: emptyList()))
+            sortQuotationsByDate(
+                withCustomerNames(
+                    cache.readRows("proposals") ?: emptyList(),
+                    cache.readRows("thirdparties") ?: emptyList()
+                )
+            )
         }
         loading = false
     }
@@ -90,7 +100,10 @@ fun QuotationList(cache: OfflineCache, refresh: Int, refreshing: Boolean, onRefr
                                     }
                                     Spacer(Modifier.width(16.dp))
                                     Column(horizontalAlignment = Alignment.End) {
-                                        Text(money(quotationTotal(row)), maxLines = 1, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                                        Text(
+                                            money(
+                                                quotationTotal(row)
+                                            ), maxLines = 1, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
                                         Spacer(Modifier.height(4.dp))
                                         StatusBadge(quotationStatusLabel(row), quotationStatus(row))
                                     }

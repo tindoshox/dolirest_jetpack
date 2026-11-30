@@ -1,16 +1,19 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.workspace
 
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 internal const val FETCH_PAGE_SIZE = 1000
 
 internal fun modifiedSinceQuery(endpoint: String, watermark: Long): String {
     require(endpoint == "thirdparties" || endpoint == "invoices")
-    val since = java.time.Instant.ofEpochMilli((watermark - 26 * 60 * 60 * 1000L).coerceAtLeast(0))
-    val date = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
-        .withZone(java.time.ZoneOffset.UTC).format(since)
+    val since = Instant.ofEpochMilli((watermark - 26 * 60 * 60 * 1000L).coerceAtLeast(0))
+    val date = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+        .withZone(ZoneOffset.UTC).format(since)
     val modified = "(t.tms:>=:'$date')"
     val filter = if (endpoint == "thirdparties") "(t.status:=:1) and $modified" else modified
     return "&sortfield=t.rowid&sortorder=ASC&sqlfilters=" + URLEncoder.encode(filter, "UTF-8")

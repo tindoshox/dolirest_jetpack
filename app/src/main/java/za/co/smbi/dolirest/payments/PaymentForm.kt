@@ -1,6 +1,7 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.payments
 
 import android.content.Context
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -16,14 +17,37 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import za.co.smbi.dolirest.workspace.ApiException
+import za.co.smbi.dolirest.workspace.DolibarrApi
+import za.co.smbi.dolirest.clients.FormField
+import za.co.smbi.dolirest.clients.SuggestField
+import za.co.smbi.dolirest.errorText
+import za.co.smbi.dolirest.invoices.PastAndPresentDates
+import za.co.smbi.dolirest.invoices.defaultOption
+import za.co.smbi.dolirest.invoices.formatDate
+import za.co.smbi.dolirest.invoices.isFutureDate
+import za.co.smbi.dolirest.invoices.localToPicker
+import za.co.smbi.dolirest.invoices.money
+import za.co.smbi.dolirest.invoices.optionChoices
+import za.co.smbi.dolirest.invoices.optionId
+import za.co.smbi.dolirest.invoices.optionLabel
+import za.co.smbi.dolirest.invoices.paymentPayload
+import za.co.smbi.dolirest.invoices.pickerToLocal
+import za.co.smbi.dolirest.invoices.startOfToday
+import za.co.smbi.dolirest.invoices.validateAmount
+import za.co.smbi.dolirest.invoices.validatePaymentNumber
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.collections.plusAssign
+import androidx.core.content.edit
 
 private fun rowsOf(data: Any): List<JSONObject> = when (data) {
     is JSONArray -> List(data.length()) { data.optJSONObject(it) }.filterNotNull()
@@ -35,7 +59,7 @@ private fun rowsOf(data: Any): List<JSONObject> = when (data) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PaymentForm(api: DolibarrApi, invoice: JSONObject, outstanding: Double, onClose: () -> Unit,
-    onSaved: (String, Long, String?) -> Unit) {
+                onSaved: (String, Long, String?) -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("payment_defaults", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
@@ -61,7 +85,9 @@ fun PaymentForm(api: DolibarrApi, invoice: JSONObject, outstanding: Double, onCl
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             val problems = mutableListOf<String>()
-            runCatching { types = rowsOf(api.get("setup/dictionary/payment_types")).filter { optionId(it) != null } }
+            runCatching { types = rowsOf(api.get("setup/dictionary/payment_types")).filter { optionId(
+                it
+            ) != null } }
                 .onFailure { problems += errorText(it as Exception) }
             runCatching { accounts = rowsOf(api.get("bankaccounts")).filter { optionId(it) != null } }
                 .onFailure { problems += errorText(it as Exception) }
@@ -89,23 +115,38 @@ fun PaymentForm(api: DolibarrApi, invoice: JSONObject, outstanding: Double, onCl
         if (saving || validateAmount(amount, outstanding) != null || type == null || account == null ||
             date == null || isFutureDate(date!!) || dueDate == null || validatePaymentNumber(number) != null) return
         val payload = try {
-            paymentPayload(invoice.optString("id"), amount, SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(date!!)),
-                optionId(type)!!, optionId(account)!!, number)
+            paymentPayload(
+                invoice.optString("id"),
+                amount,
+                SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(date!!)),
+                optionId(type)!!,
+                optionId(account)!!,
+                number
+            )
         } catch (e: ApiException) { error = e.message; return }
         saving = true
         error = null
         scope.launch {
             try {
                 val dueError = withContext(Dispatchers.IO) {
-                    if (saveDefaults) prefs.edit().putString("type", optionId(type)).putString("account", optionId(account)).apply()
-                    capturePaymentAndUpdateDueDate(invoice.optString("id"), payload, dueDate!!, api::send)
+                    if (saveDefaults) prefs.edit {putString("type", optionId(type)).putString("account",
+                            optionId(account)
+                    )}
+                    capturePaymentAndUpdateDueDate(
+                        invoice.optString("id"),
+                        payload,
+                        dueDate!!,
+                        api::send
+                    )
                 }
-                if (dueError != null) android.util.Log.w("DolirestHttp", "Payment recorded, but invoice due date update failed.", dueError)
+                if (dueError != null) Log.w("DolirestHttp", "Payment recorded, but invoice due date update failed.", dueError)
                 onSaved(invoice.optString("id"), date!!, dueError?.let { errorText(it) })
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = if (e is java.io.IOException) "Could not reach Dolibarr. Check your internet connection and try again." else errorText(e)
+                error = if (e is IOException) "Could not reach Dolibarr. Check your internet connection and try again." else errorText(
+                    e
+                )
                 saving = false
             }
         }
@@ -137,21 +178,39 @@ fun PaymentForm(api: DolibarrApi, invoice: JSONObject, outstanding: Double, onCl
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 val customer = invoice.optString("thirdparty_name").trim()
                 val reference = invoice.optString("ref").ifBlank { "Invoice ${invoice.optString("id")}" }
-                FormField(if (customer.isEmpty()) reference else "$reference · $customer", {}, "Invoice", Icons.Outlined.Receipt, readOnly = true)
-                Text("Outstanding: ${money(outstanding)}")
+                FormField(Modifier,
+                    if (customer.isEmpty()) reference else "$reference · $customer",
+                    {},
+                    "Invoice",
+                    Icons.Outlined.Receipt,
+                    readOnly = true
+                )
+                Text("Outstanding: ${
+                    money(
+                        outstanding
+                    )
+                }")
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { picker = "payment" }, modifier = Modifier.weight(1f), enabled = !saving,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("Payment date")
-                            Text(date?.let { formatDate(it) } ?: "Select date", style = MaterialTheme.typography.bodySmall)
+                            Text(date?.let {
+                                formatDate(
+                                    it
+                                )
+                            } ?: "Select date", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     OutlinedButton(onClick = { picker = "due" }, modifier = Modifier.weight(1f), enabled = !saving && date != null,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("Due date")
-                            Text(dueDate?.let { formatDate(it) } ?: "Select date", style = MaterialTheme.typography.bodySmall)
+                            Text(dueDate?.let {
+                                formatDate(
+                                    it
+                                )
+                            } ?: "Select date", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -161,19 +220,40 @@ fun PaymentForm(api: DolibarrApi, invoice: JSONObject, outstanding: Double, onCl
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 if (submitted && date != null && dueDate == null) Text("Select a due date.", color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall)
-                FormField(number, { number = it.filter(Char::isDigit) }, "Payment number *", Icons.Outlined.Numbers, KeyboardType.Number,
-                    ime = ImeAction.Next, error = if (submitted) validatePaymentNumber(number) else null)
-                FormField(amount, { amount = it }, "Amount paid *", Icons.Outlined.Payments, KeyboardType.Decimal,
-                    error = if (submitted) validateAmount(amount, outstanding) else null)
-                SuggestField(typeText, { typeText = it }, "Payment type *", Icons.Outlined.Category,
+                FormField(Modifier,
+                    number,
+                    { number = it.filter(Char::isDigit) },
+                    "Payment number *",
+                    Icons.Outlined.Numbers,
+                    KeyboardType.Number,
+                    ime = ImeAction.Next,
+                    error = if (submitted) validatePaymentNumber(number) else null
+                )
+                FormField(Modifier,
+                    amount,
+                    { amount = it },
+                    "Amount paid *",
+                    Icons.Outlined.Payments,
+                    KeyboardType.Decimal,
+                    error = if (submitted) validateAmount(amount, outstanding) else null
+                )
+                SuggestField(
+                    typeText, { typeText = it }, "Payment type *", Icons.Outlined.Category,
                     optionChoices(types, typeText),
                     hint = "Search payment type", showSimilar = false,
-                    error = if (submitted && type == null) "Select a payment type." else null)
-                SuggestField(accountText, { accountText = it }, "Bank account *", Icons.Outlined.AccountBalance,
+                    error = if (submitted && type == null) "Select a payment type." else null
+                )
+                SuggestField(
+                    accountText,
+                    { accountText = it },
+                    "Bank account *",
+                    Icons.Outlined.AccountBalance,
                     optionChoices(accounts, accountText),
-                    hint = "Search bank account", showSimilar = false,
+                    hint = "Search bank account",
+                    showSimilar = false,
                     helper = "Choose an account that accepts this payment type.",
-                    error = if (submitted && account == null) "Select a bank account." else null)
+                    error = if (submitted && account == null) "Select a bank account." else null
+                )
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(saveDefaults, { saveDefaults = it })
                     Text("Save payment type and bank account as defaults")
@@ -185,7 +265,9 @@ fun PaymentForm(api: DolibarrApi, invoice: JSONObject, outstanding: Double, onCl
 
     if (picker != null) {
         val state = rememberDatePickerState(initialSelectedDateMillis = localToPicker(
-            (if (picker == "payment") date else dueDate) ?: startOfToday()),
+            (if (picker == "payment") date else dueDate)
+                ?: startOfToday()
+        ),
             selectableDates = if (picker == "payment") PastAndPresentDates else object : SelectableDates {})
         DatePickerDialog(
             onDismissRequest = { picker = null },

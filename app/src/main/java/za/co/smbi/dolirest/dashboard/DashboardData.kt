@@ -1,8 +1,14 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.dashboard
 
 import org.json.JSONObject
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.util.Calendar
 import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
 
 private fun JSONObject.text(vararg keys: String): String? =
     keys.firstNotNullOfOrNull { key ->
@@ -31,16 +37,16 @@ fun toMillis(value: Any?): Long? {
         null, JSONObject.NULL -> return null
         is Number -> value.toDouble()
         is String -> value.trim().toDoubleOrNull() ?: return runCatching {
-            java.time.OffsetDateTime.parse(value.trim()).toInstant().toEpochMilli()
+            OffsetDateTime.parse(value.trim()).toInstant().toEpochMilli()
         }.recoverCatching {
-            java.time.LocalDateTime.parse(value.trim().replace(' ', 'T'))
-                .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            LocalDateTime.parse(value.trim().replace(' ', 'T'))
+                .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         }.recoverCatching {
-            java.time.LocalDate.parse(value.trim().take(10)).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            LocalDate.parse(value.trim().take(10)).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
         }.getOrNull()
         else -> return null
     }
-    return if (kotlin.math.abs(number) >= 1e12) number.toLong() else (number * 1000).toLong()
+    return if (abs(number) >= 1e12) number.toLong() else (number * 1000).toLong()
 }
 
 fun invoiceStatus(row: JSONObject): String = row.text("status", "statut") ?: ""
@@ -59,14 +65,14 @@ fun invoiceStatusLabel(row: JSONObject): String = when (invoiceStatus(row)) {
 }
 
 fun invoiceAmount(row: JSONObject): String =
-    row.text("total_ttc", "total")?.toDoubleOrNull()?.let { String.format(java.util.Locale.US, "%.2f", it) } ?: ""
+    row.text("total_ttc", "total")?.toDoubleOrNull()?.let { String.format(Locale.US, "%.2f", it) } ?: ""
 
 private fun invoiceCreationMillis(invoice: JSONObject): Long? =
     toMillis(invoice.opt("date_creation")) ?: toMillis(invoice.opt("datec"))
 
 fun invoicesNewestFirst(invoices: List<JSONObject>): List<JSONObject> =
     invoices.withIndex().sortedWith(
-        compareBy<IndexedValue<JSONObject>>(
+        compareBy(
             { invoiceCreationMillis(it.value) == null },
             { -(invoiceCreationMillis(it.value) ?: 0L) },
             { it.index },

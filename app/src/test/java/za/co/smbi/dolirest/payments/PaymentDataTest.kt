@@ -5,6 +5,25 @@ import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import za.co.smbi.dolirest.payments.PaymentMonth
+import za.co.smbi.dolirest.payments.capturePaymentAndUpdateDueDate
+import za.co.smbi.dolirest.payments.invoicePaymentRows
+import za.co.smbi.dolirest.payments.mergePaymentRange
+import za.co.smbi.dolirest.payments.nextMonthDueDate
+import za.co.smbi.dolirest.payments.paymentCustomer
+import za.co.smbi.dolirest.payments.paymentCustomerAddress
+import za.co.smbi.dolirest.payments.paymentDate
+import za.co.smbi.dolirest.payments.paymentMillis
+import za.co.smbi.dolirest.payments.paymentMonthLabel
+import za.co.smbi.dolirest.payments.paymentNumber
+import za.co.smbi.dolirest.payments.paymentRangeQuery
+import za.co.smbi.dolirest.payments.paymentType
+import za.co.smbi.dolirest.payments.paymentTypeLabel
+import za.co.smbi.dolirest.payments.paymentsInMonth
+import za.co.smbi.dolirest.payments.shiftPaymentMonth
+import za.co.smbi.dolirest.payments.totalPaymentAmount
+import za.co.smbi.dolirest.payments.withPaymentRelations
+import za.co.smbi.dolirest.workspace.ApiException
 import java.util.Calendar
 
 class PaymentDataTest {
@@ -13,7 +32,11 @@ class PaymentDataTest {
         val january = PaymentMonth(2027, 0)
         assertEquals(PaymentMonth(2026, 11), shiftPaymentMonth(january, -1))
         assertEquals(PaymentMonth(2027, 1), shiftPaymentMonth(january, 1))
-        val query = java.net.URLDecoder.decode(paymentRangeQuery(shiftPaymentMonth(january, -1), shiftPaymentMonth(january, 1)), "UTF-8")
+        val query = java.net.URLDecoder.decode(
+            paymentRangeQuery(
+                shiftPaymentMonth(january, -1),
+                shiftPaymentMonth(january, 1)
+            ), "UTF-8")
         assertTrue(query.contains("(t.datep:>=:'2026-12-01') and (t.datep:<:'2027-02-01')"))
     }
 
@@ -46,10 +69,18 @@ class PaymentDataTest {
         fun date(year: Int, month: Int, day: Int) = Calendar.getInstance().apply {
             clear(); set(year, month, day, 12, 0)
         }.timeInMillis
-        assertEquals(date(2026, Calendar.DECEMBER, 3), nextMonthDueDate(date(2026, Calendar.NOVEMBER, 3)))
-        assertEquals(date(2027, Calendar.JANUARY, 31), nextMonthDueDate(date(2026, Calendar.DECEMBER, 31)))
-        assertEquals(date(2027, Calendar.FEBRUARY, 28), nextMonthDueDate(date(2027, Calendar.JANUARY, 31)))
-        assertEquals(date(2028, Calendar.FEBRUARY, 29), nextMonthDueDate(date(2028, Calendar.JANUARY, 31)))
+        assertEquals(date(2026, Calendar.DECEMBER, 3),
+            nextMonthDueDate(date(2026, Calendar.NOVEMBER, 3))
+        )
+        assertEquals(date(2027, Calendar.JANUARY, 31),
+            nextMonthDueDate(date(2026, Calendar.DECEMBER, 31))
+        )
+        assertEquals(date(2027, Calendar.FEBRUARY, 28),
+            nextMonthDueDate(date(2027, Calendar.JANUARY, 31))
+        )
+        assertEquals(date(2028, Calendar.FEBRUARY, 29),
+            nextMonthDueDate(date(2028, Calendar.JANUARY, 31))
+        )
     }
 
     @Test
@@ -69,7 +100,8 @@ class PaymentDataTest {
         assertEquals(payload, requests[0].third)
         assertEquals("invoices/42", requests[1].second)
         assertEquals(dueDate / 1000, requests[1].third.getLong("date_lim_reglement"))
-        assertEquals(null, capturePaymentAndUpdateDueDate("42", payload, dueDate) { _, _, _ -> "ok" })
+        assertEquals(null,
+            capturePaymentAndUpdateDueDate("42", payload, dueDate) { _, _, _ -> "ok" })
 
         requests.clear()
         try {
@@ -89,7 +121,9 @@ class PaymentDataTest {
             JSONObject("""{"id":"4","code":"CB","label":"Bank card"}"""),
             JSONObject("""{"id":"5","code":"CHQ","libelle":"Cheque"}"""),
         )
-        assertEquals("Custom label", paymentTypeLabel(JSONObject("""{"type":"CB","type_label":"Custom label"}"""), types))
+        assertEquals("Custom label",
+            paymentTypeLabel(JSONObject("""{"type":"CB","type_label":"Custom label"}"""), types)
+        )
         assertEquals("Bank card", paymentTypeLabel(JSONObject("""{"type":"cb"}"""), types))
         assertEquals("Cheque", paymentTypeLabel(JSONObject("""{"fk_paiement":"5"}"""), types))
         assertEquals(null, paymentTypeLabel(JSONObject("""{"type":"unknown"}"""), types))
@@ -143,8 +177,10 @@ class PaymentDataTest {
             JSONObject("""{"id":"2","datep":${ts(2026, 10, 20)},"amount":"4"}"""),
             JSONObject("""{"id":"3","datep":${ts(2026, 9, 1)},"amount":"99"}"""),
         )
-        val related = withPaymentRelations(rows, listOf(JSONObject("""{"id":"7","name":"Acme"}""")),
-            listOf(JSONObject("""{"id":"3","ref":"FA-3"}""")))
+        val related = withPaymentRelations(
+            rows, listOf(JSONObject("""{"id":"7","name":"Acme"}""")),
+            listOf(JSONObject("""{"id":"3","ref":"FA-3"}"""))
+        )
         assertEquals(listOf("2", "1", "3"), related.map { it.getString("id") })
         assertEquals("Acme", paymentCustomer(related[1]))
         assertEquals("Customer unavailable", paymentCustomer(related[0]))

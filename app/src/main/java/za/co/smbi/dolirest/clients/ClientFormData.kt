@@ -1,6 +1,7 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.clients
 
 import org.json.JSONObject
+import kotlin.math.ceil
 
 private fun JSONObject.str(vararg keys: String): String =
     keys.firstNotNullOfOrNull { key ->
@@ -91,8 +92,7 @@ private fun editDistance(left: String, right: String): Int {
 fun isSimilarLocationValue(query: String, candidate: String): Boolean {
     val q = normalizeLocation(query)
     val c = normalizeLocation(candidate)
-    if (q.length < 4 || c.length < 4 || q == c) return false
-    return editDistance(q, c) <= Math.ceil(q.length / 5.0).toInt().coerceIn(1, 3)
+    return !(q.length < 4 || c.length < 4 || q == c) && editDistance(q, c) <= ceil(q.length / 5.0).toInt().coerceIn(1, 3)
 }
 
 fun suggestLocationValues(query: String, values: Collection<String>): List<String> {

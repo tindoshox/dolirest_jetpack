@@ -19,6 +19,11 @@ import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import za.co.smbi.dolirest.invoices.InvoiceList
+import za.co.smbi.dolirest.invoices.startOfToday
+import za.co.smbi.dolirest.workspace.Credentials
+import za.co.smbi.dolirest.workspace.DolibarrApi
+import za.co.smbi.dolirest.workspace.OfflineCache
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket

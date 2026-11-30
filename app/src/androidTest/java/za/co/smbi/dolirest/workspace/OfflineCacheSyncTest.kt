@@ -10,6 +10,14 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import za.co.smbi.dolirest.payments.PaymentMonth
+import za.co.smbi.dolirest.payments.paymentMonthStart
+import za.co.smbi.dolirest.workspace.ApiException
+import za.co.smbi.dolirest.workspace.Credentials
+import za.co.smbi.dolirest.workspace.DolibarrApi
+import za.co.smbi.dolirest.workspace.FETCH_PAGE_SIZE
+import za.co.smbi.dolirest.workspace.OfflineCache
+import za.co.smbi.dolirest.workspace.SyncService
 import java.io.File
 import java.net.ServerSocket
 import java.net.InetAddress
@@ -73,7 +81,8 @@ class OfflineCacheSyncTest {
         assertTrue(firstPaths.last().contains("/invoices?"))
         assertNull(cache.lastSynced())
         val started = cache.initialSyncStarted()
-        val reopened = OfflineCache(object : ContextWrapper(InstrumentationRegistry.getInstrumentation().targetContext) {
+        val reopened = OfflineCache(object :
+            ContextWrapper(InstrumentationRegistry.getInstrumentation().targetContext) {
             override fun getFilesDir(): File = directory
         })
         assertEquals(started, reopened.initialSyncStarted())
@@ -250,7 +259,14 @@ class OfflineCacheSyncTest {
                     }
                 }
             }
-            SyncService.refreshPaymentMonth(DolibarrApi(Credentials("127.0.0.1:${server.localPort}", "test", "1234")), cache, month)
+            SyncService.refreshPaymentMonth(
+                DolibarrApi(
+                    Credentials(
+                        "127.0.0.1:${server.localPort}",
+                        "test",
+                        "1234"
+                    )
+                ), cache, month)
             worker.join(10_000)
             assertFalse(worker.isAlive)
             assertTrue(path.contains("(t.datep:>=:'2026-05-01') and (t.datep:<:'2026-06-01')"))
@@ -263,7 +279,9 @@ class OfflineCacheSyncTest {
     @Test
     fun failedMonthRefreshKeepsPreviousRowsAndIsNotMarkedComplete() {
         val month = PaymentMonth(2026, 4)
-        cache.replaceRows("paiements", listOf(JSONObject().put("id", "1").put("date", paymentMonthStart(month) / 1000)))
+        cache.replaceRows("paiements", listOf(JSONObject().put("id", "1").put("date", paymentMonthStart(
+            month
+        ) / 1000)))
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
             server.soTimeout = 10_000
             val worker = thread {
@@ -279,7 +297,14 @@ class OfflineCacheSyncTest {
                 }
             }
             try {
-                SyncService.refreshPaymentMonth(DolibarrApi(Credentials("127.0.0.1:${server.localPort}", "test", "1234")), cache, month)
+                SyncService.refreshPaymentMonth(
+                    DolibarrApi(
+                        Credentials(
+                            "127.0.0.1:${server.localPort}",
+                            "test",
+                            "1234"
+                        )
+                    ), cache, month)
                 fail("Expected refresh failure")
             } catch (e: ApiException) {
                 assertEquals(503, e.status)
@@ -295,7 +320,8 @@ class OfflineCacheSyncTest {
     fun invoiceLinesPersistIndependentlyAndInvalidUpdatesKeepPreviousLines() {
         cache.replaceInvoiceLines("1", JSONArray("""[{"id":"11","desc":"Saved","nested":{"a":1}}]"""))
         cache.replaceInvoiceLines("2", JSONArray())
-        val reopened = OfflineCache(object : ContextWrapper(InstrumentationRegistry.getInstrumentation().targetContext) {
+        val reopened = OfflineCache(object :
+            ContextWrapper(InstrumentationRegistry.getInstrumentation().targetContext) {
             override fun getFilesDir(): File = directory
         })
         assertEquals("Saved", reopened.readInvoiceLines("1")!!.single().getString("desc"))
@@ -389,7 +415,14 @@ class OfflineCacheSyncTest {
 
                 }
             }
-            SyncService.sync(DolibarrApi(Credentials("127.0.0.1:${server.localPort}", "test", "1234")), cache, manual = false)
+            SyncService.sync(
+                DolibarrApi(
+                    Credentials(
+                        "127.0.0.1:${server.localPort}",
+                        "test",
+                        "1234"
+                    )
+                ), cache, manual = false)
             worker.join(10_000)
             assertFalse(worker.isAlive)
             assertEquals("/api/index.php/invoices/2", paths.last())
@@ -432,7 +465,14 @@ class OfflineCacheSyncTest {
                 }
             }
             try {
-                SyncService.sync(DolibarrApi(Credentials("127.0.0.1:${server.localPort}", "test", "1234")), cache, manual = false)
+                SyncService.sync(
+                    DolibarrApi(
+                        Credentials(
+                            "127.0.0.1:${server.localPort}",
+                            "test",
+                            "1234"
+                        )
+                    ), cache, manual = false)
                 fail("Expected sync failure")
             } catch (e: ApiException) {
                 assertEquals(503, e.status)

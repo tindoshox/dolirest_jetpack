@@ -1,9 +1,10 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.settings
 
 import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.edit
 
 /** User preferences. Changing a value updates the UI immediately and persists it. */
 class AppSettings(context: Context) {
@@ -18,23 +19,51 @@ class AppSettings(context: Context) {
     var showInvoiceProduct by mutableStateOf(prefs.getBoolean("show_invoice_product", false))
         private set
 
+    var showStateFilter by mutableStateOf(prefs.getBoolean("show_state_filter", false))
+        private set
+
     init { UppercaseSetting.enabled = uppercase }
 
-    fun updateDarkMode(value: Boolean) { darkMode = value; prefs.edit().putBoolean("dark_mode", value).apply() }
+    fun updateDarkMode(value: Boolean) { darkMode = value; prefs.edit {
+        putBoolean(
+            "dark_mode",
+            value
+        )
+    } }
     fun updateUppercase(value: Boolean) {
         uppercase = value
         UppercaseSetting.enabled = value
-        prefs.edit().putBoolean("uppercase_text", value).apply()
+        prefs.edit { putBoolean("uppercase_text", value) }
     }
-    fun updateBiometric(value: Boolean) { biometric = value; prefs.edit().putBoolean("biometric_unlock", value).apply() }
+    fun updateBiometric(value: Boolean) { biometric = value; prefs.edit {
+        putBoolean(
+            "biometric_unlock",
+            value
+        )
+    } }
     fun updateShowInvoiceProduct(value: Boolean) {
         showInvoiceProduct = value
-        prefs.edit().putBoolean("show_invoice_product", value).apply()
+        prefs.edit {
+            putBoolean(
+                "show_invoice_product",
+                value
+            )
+        }
+    }
+
+    fun updateShowStateFilter(value: Boolean){
+        showStateFilter = value
+        prefs.edit {
+            putBoolean(
+                "show_state_filter",
+                value
+            )
+        }
     }
 
     /** Restores defaults, as the original does on logout. */
     fun reset() {
-        prefs.edit().clear().apply()
+        prefs.edit { clear() }
         darkMode = false
         uppercase = false
         biometric = false

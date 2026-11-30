@@ -1,4 +1,4 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.reports
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -19,9 +21,20 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
+import za.co.smbi.dolirest.workspace.DolibarrApi
+import za.co.smbi.dolirest.workspace.OfflineCache
+import za.co.smbi.dolirest.clients.Dropdown
+import za.co.smbi.dolirest.clients.FormField
+import za.co.smbi.dolirest.clients.StateOption
+import za.co.smbi.dolirest.clients.stateOptions
+import za.co.smbi.dolirest.errorText
+import za.co.smbi.dolirest.invoices.formatDate
+import za.co.smbi.dolirest.invoices.localToPicker
+import za.co.smbi.dolirest.invoices.pdfBytesFromResponse
+import za.co.smbi.dolirest.invoices.pickerToLocal
+import za.co.smbi.dolirest.invoices.startOfToday
+import java.io.IOException
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Reports(cache: OfflineCache, api: DolibarrApi, onMessage: (String) -> Unit) {
     val context = LocalContext.current
@@ -42,7 +55,13 @@ fun Reports(cache: OfflineCache, api: DolibarrApi, onMessage: (String) -> Unit) 
     var pdfBytes by remember { mutableStateOf<ByteArray?>(null) }
 
     LaunchedEffect(cache) {
-        groups = withContext(Dispatchers.IO) { stateOptions(activeRows(cache.readRows("states") ?: emptyList())) }
+        groups = withContext(Dispatchers.IO) {
+            stateOptions(
+                activeRows(
+                    cache.readRows("states") ?: emptyList()
+                )
+            )
+        }
     }
 
     val pdfSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
@@ -76,16 +95,29 @@ fun Reports(cache: OfflineCache, api: DolibarrApi, onMessage: (String) -> Unit) 
         val r = report ?: return
         submitted = true
         problem(r)?.let { onMessage(it); return }
-        val body = r.request(groupId, reportDateText(fromDate), reportDateText(toDate), fromPeriod, toPeriod,
+        val body = r.request(groupId,
+            reportDateText(fromDate),
+            reportDateText(toDate), fromPeriod, toPeriod,
             fromReceipt.trim(), toReceipt.trim())
         loading = true
         scope.launch {
             try {
-                val bytes = withContext(Dispatchers.IO) { pdfBytesFromResponse(api.send("PUT", "reports/builddoc", body)) }
+                val bytes = withContext(Dispatchers.IO) {
+                    pdfBytesFromResponse(
+                        api.send(
+                            "PUT",
+                            "reports/builddoc",
+                            body
+                        )
+                    )
+                }
                 pdfBytes = bytes
                 pdfSaver.launch(reportFileName(r) + ".pdf")
             } catch (e: Exception) {
-                onMessage(if (e is java.io.IOException) "Could not reach Dolibarr. Check your internet connection and try again." else errorText(e))
+                onMessage(if (e is IOException) "Could not reach Dolibarr. Check your internet connection and try again." else errorText(
+                    e
+                )
+                )
             }
             loading = false
         }
@@ -93,8 +125,15 @@ fun Reports(cache: OfflineCache, api: DolibarrApi, onMessage: (String) -> Unit) 
 
     val current = report
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Dropdown("Report", Icons.Outlined.PictureAsPdf, ReportDefinition.all, current ?: ReportDefinition.all.first(), { it.name },
-            Modifier.fillMaxWidth(), placeholder = if (current == null) "Select a report" else null) {
+        Dropdown(
+            "Report",
+            Icons.Outlined.PictureAsPdf,
+            ReportDefinition.all,
+            current ?: ReportDefinition.all.first(),
+            { it.name },
+            Modifier.fillMaxWidth(),
+            placeholder = if (current == null) "Select a report" else null
+        ) {
             report = it; groupId = null; fromPeriod = null; toPeriod = null; submitted = false
         }
         if (submitted && current == null) Text("Please select a report", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -107,15 +146,42 @@ fun Reports(cache: OfflineCache, api: DolibarrApi, onMessage: (String) -> Unit) 
                     enabled = groups.isNotEmpty() && !loading,
                     error = if (submitted && current.groupRequired && groupId == null) "Group is required" else null) { groupId = it.id }
             }
-            if (current.startPeriod) Dropdown("Start period", Icons.Outlined.CalendarMonth, periods, fromPeriod ?: periods.first(), { it },
-                Modifier.fillMaxWidth(), placeholder = if (fromPeriod == null) "Select period" else null, enabled = !loading) { fromPeriod = it }
-            if (current.endPeriod) Dropdown("End period", Icons.Outlined.CalendarMonth, periods, toPeriod ?: periods.first(), { it },
-                Modifier.fillMaxWidth(), placeholder = if (toPeriod == null) "Select period" else null, enabled = !loading) { toPeriod = it }
-            if (current.startReceipt) FormField(fromReceipt, { fromReceipt = it }, "Start receipt", Icons.Outlined.ReceiptLong,
+            if (current.startPeriod) Dropdown(
+
+                "Start period",
+                Icons.Outlined.CalendarMonth,
+                periods,
+                fromPeriod ?: periods.first(),
+                { it },
+                Modifier.fillMaxWidth(),
+                placeholder = if (fromPeriod == null) "Select period" else null,
+                enabled = !loading
+            ) { fromPeriod = it }
+            if (current.endPeriod) Dropdown(
+                "End period",
+                Icons.Outlined.CalendarMonth,
+                periods,
+                toPeriod ?: periods.first(),
+                { it },
+                Modifier.fillMaxWidth(),
+                placeholder = if (toPeriod == null) "Select period" else null,
+                enabled = !loading
+            ) { toPeriod = it }
+            if (current.startReceipt) FormField(Modifier,
+                fromReceipt, { fromReceipt = it }, "Start receipt",
+                Icons.AutoMirrored.Outlined.ReceiptLong,
                 KeyboardType.Number, if (current.endReceipt) ImeAction.Next else ImeAction.Done,
-                error = if (submitted && fromReceipt.trim().length < 3) "Start receipt is required" else null)
-            if (current.endReceipt) FormField(toReceipt, { toReceipt = it }, "End receipt", Icons.Outlined.ReceiptLong,
-                KeyboardType.Number, ImeAction.Done, error = if (submitted && toReceipt.trim().length < 3) "End receipt is required" else null)
+                error = if (submitted && fromReceipt.trim().length < 3) "Start receipt is required" else null
+            )
+            if (current.endReceipt) FormField(Modifier,
+                toReceipt,
+                { toReceipt = it },
+                "End receipt",
+                Icons.AutoMirrored.Outlined.ReceiptLong,
+                KeyboardType.Number,
+                ImeAction.Done,
+                error = if (submitted && toReceipt.trim().length < 3) "End receipt is required" else null
+            )
         }
         Spacer(Modifier.height(12.dp))
         Button(onClick = { if (current == null) submitted = true else generate() }, enabled = !loading, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
@@ -127,16 +193,21 @@ fun Reports(cache: OfflineCache, api: DolibarrApi, onMessage: (String) -> Unit) 
     }
 
     picking?.let { which ->
-        val state = rememberDatePickerState(initialSelectedDateMillis = localToPicker(if (which == "from") fromDate else toDate),
+        val state = rememberDatePickerState(initialSelectedDateMillis = localToPicker(
+            if (which == "from") fromDate else toDate
+        ),
             selectableDates = object : SelectableDates {
-                override fun isSelectableDate(utcTimeMillis: Long) = pickerToLocal(utcTimeMillis) <= startOfToday()
+                override fun isSelectableDate(utcTimeMillis: Long) = pickerToLocal(
+                    utcTimeMillis
+                ) <= startOfToday()
             })
         DatePickerDialog(
             onDismissRequest = { picking = null },
             confirmButton = {
                 TextButton(onClick = {
                     state.selectedDateMillis?.let {
-                        val picked = pickerToLocal(it)
+                        val picked =
+                            pickerToLocal(it)
                         if (which == "from") { fromDate = picked; if (toDate < picked) toDate = picked } else toDate = picked
                     }
                     picking = null
@@ -159,7 +230,7 @@ internal fun DateField(label: String, millis: Long, enabled: Boolean, onClick: (
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun <T> SearchableDropdown(
-    label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, options: List<T>, selected: T?,
+    label: String, icon: ImageVector, options: List<T>, selected: T?,
     text: (T) -> String, modifier: Modifier, placeholder: String, enabled: Boolean, error: String?, onSelect: (T) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }

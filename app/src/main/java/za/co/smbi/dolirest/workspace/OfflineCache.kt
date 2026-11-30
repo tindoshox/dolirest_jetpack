@@ -1,13 +1,26 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.workspace
 
 import android.content.Context
 import android.util.Log
 import android.util.JsonReader
 import android.util.JsonToken
 import android.util.JsonWriter
+import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
+import za.co.smbi.dolirest.dashboard.invoiceStatus
+import za.co.smbi.dolirest.payments.PaymentMonth
+import za.co.smbi.dolirest.payments.invoicePaymentRows
+import za.co.smbi.dolirest.payments.lastPaymentMonths
+import za.co.smbi.dolirest.payments.mergePaymentRange
+import za.co.smbi.dolirest.payments.paymentMillis
+import za.co.smbi.dolirest.payments.paymentMonthStart
+import za.co.smbi.dolirest.payments.paymentRangeQuery
+import za.co.smbi.dolirest.payments.shiftPaymentMonth
 import java.io.File
+import java.util.UUID
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 
 /** File-backed snapshots kept in app-private storage. */
 class OfflineCache(context: Context) {
@@ -117,7 +130,7 @@ class OfflineCache(context: Context) {
 
     /** Publishes each complete dataset independently; incomplete datasets keep their previous snapshot. */
     inner class Session {
-        private val sessionId = java.util.UUID.randomUUID().toString()
+        private val sessionId = UUID.randomUUID().toString()
         private val staged = mutableSetOf<File>()
         private val stagedInvoiceLines = mutableMapOf<String, File>()
 
@@ -260,7 +273,9 @@ class OfflineCache(context: Context) {
 
     @Synchronized
     fun replacePaymentRange(first: PaymentMonth, endExclusive: PaymentMonth, rows: List<JSONObject>) {
-        writeAll("paiements", mergePaymentRange(readRows("paiements").orEmpty(), rows, first, endExclusive))
+        writeAll("paiements",
+            mergePaymentRange(readRows("paiements").orEmpty(), rows, first, endExclusive)
+        )
         val session = Session()
         try {
             var month = first
@@ -343,8 +358,7 @@ object SyncService {
         val pending = open.filter { row ->
             val id = row.optString("id")
             require(id.toLongOrNull()?.let { it > 0 } == true) { "Invalid invoice id." }
-            if (id in cachedFromList && cache.readInvoiceLines(id) != null) false
-            else if (initial) !cache.initialSyncComplete("lines_$id") || cache.readInvoiceLines(id) == null
+            !(id in cachedFromList && cache.readInvoiceLines(id) != null) && if (initial) !cache.initialSyncComplete("lines_$id") || cache.readInvoiceLines(id) == null
             else changedIds == null || id in changedIds || cache.readInvoiceLines(id) == null
         }
         onProgress(0, pending.size)
@@ -358,7 +372,7 @@ object SyncService {
     }
 
     /**
-     * Fetches all invoices of one client (`thirdparty_ids`), caches them, and returns the one with [invoiceId].
+     * Fetches all invoices for one client (`thirdparty_ids`), caches them, and returns the one with [invoiceId].
      * The returned row still has its nested lines, which the cache drops.
      */
     fun refreshClientInvoices(api: DolibarrApi, cache: OfflineCache, socid: String, invoiceId: String): JSONObject? {
@@ -385,7 +399,8 @@ object SyncService {
         val rows = mutableListOf<JSONObject>()
         val session = cache.Session()
         try {
-            api.forEachPage(endpoint, syncQuery(endpoint), emptyOnNotFound = endpoint == "thirdparties") { page ->
+            api.forEachPage(endpoint,
+                syncQuery(endpoint), emptyOnNotFound = endpoint == "thirdparties") { page ->
                 for (i in 0 until page.length()) {
                     val row = page.getJSONObject(i)
                     rows.add(row)
@@ -458,7 +473,9 @@ object SyncService {
 
     private fun syncRecentPayments(api: DolibarrApi, cache: OfflineCache, onPage: (JSONArray) -> Unit) {
         val current = lastPaymentMonths().first()
-        refreshPaymentRange(api, cache, shiftPaymentMonth(current, -1), shiftPaymentMonth(current, 1), onPage)
+        refreshPaymentRange(api, cache,
+            shiftPaymentMonth(current, -1),
+            shiftPaymentMonth(current, 1), onPage)
     }
 
     /** [onProgress] gets (step, total, label). */
@@ -513,7 +530,7 @@ object SyncService {
                         ?: throw ApiException("Dolibarr returned an unexpected user response.")
                     session.writeObject("user", user)
                     if (initial) cache.markInitialSyncComplete("user")
-                } catch (e: kotlinx.coroutines.CancellationException) {
+                } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     Log.w("DolirestHttp", "Could not load user information.", e)
@@ -524,7 +541,9 @@ object SyncService {
             onProgress(2, total, "Countries and states")
             if (!initial || !cache.initialSyncComplete("countries") || cache.readRows("countries") == null) {
                 session.writeRows("countries") { sink ->
-                    syncApi.forEachPage("setup/dictionary/countries", syncQuery("setup/dictionary/countries")) { page ->
+                    syncApi.forEachPage("setup/dictionary/countries",
+                        syncQuery("setup/dictionary/countries")
+                    ) { page ->
                         checkActive()
                         sink(page)
                     }
@@ -549,7 +568,12 @@ object SyncService {
                     else -> endpoint
                 }
                 val available = if (endpoint == "paiements") {
-                    cache.hasPaymentMonth(paymentMonth) && cache.hasPaymentMonth(shiftPaymentMonth(paymentMonth, -1)) &&
+                    cache.hasPaymentMonth(paymentMonth) && cache.hasPaymentMonth(
+                        shiftPaymentMonth(
+                            paymentMonth,
+                            -1
+                        )
+                    ) &&
                         cache.readRows("paiements") != null
                 } else cache.readRows(endpoint) != null
                 if (initial && cache.initialSyncComplete(checkpoint) && available) return@forEachIndexed
@@ -563,7 +587,8 @@ object SyncService {
                     syncRecentPayments(syncApi, cache, pageProgress)
                 } else {
                     session.writeRows(endpoint) { sink ->
-                        syncApi.forEachPage(endpoint, syncQuery(endpoint), emptyOnNotFound = endpoint == "thirdparties") { page ->
+                        syncApi.forEachPage(endpoint,
+                            syncQuery(endpoint), emptyOnNotFound = endpoint == "thirdparties") { page ->
                             pageProgress(page)
                             if (endpoint == "invoices") {
                                 for (i in 0 until page.length()) {
@@ -596,7 +621,7 @@ object SyncService {
                     try {
                         session.writeRows("warehouses") { sink -> syncApi.forEachPage("warehouses", onPage = sink) }
                         if (initial) cache.markInitialSyncComplete("warehouses")
-                    } catch (e: kotlinx.coroutines.CancellationException) {
+                    } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         Log.w("DolirestHttp", "Could not load warehouses.", e)
@@ -638,7 +663,10 @@ object SyncService {
             listOf("thirdparties" to "Clients", "invoices" to "Invoices").forEachIndexed { index, (endpoint, label) ->
                 onProgress(index, 4, label)
                 val changed = mutableListOf<JSONObject>()
-                val query = if (cache.readRows(endpoint) == null) syncQuery(endpoint) else modifiedSinceQuery(endpoint, watermark)
+                val query = if (cache.readRows(endpoint) == null) syncQuery(endpoint) else modifiedSinceQuery(
+                    endpoint,
+                    watermark
+                )
                 api.forEachPage(endpoint, query, emptyOnNotFound = endpoint == "thirdparties") { page ->
                     checkActive()
                     for (i in 0 until page.length()) {
@@ -680,7 +708,7 @@ object SyncService {
     private fun fetchStatesByCountry(
         api: DolibarrApi, countries: List<Pair<String, String>>, checkActive: () -> Unit, sink: (JSONArray) -> Unit,
     ) {
-        val pool = java.util.concurrent.Executors.newFixedThreadPool(5)
+        val pool = Executors.newFixedThreadPool(5)
         try {
             countries.chunked(5).forEach { batch ->
                 val futures = batch.map { (id, code) ->
@@ -701,7 +729,7 @@ object SyncService {
                 futures.forEach {
                     try {
                         sink(it.get())
-                    } catch (e: java.util.concurrent.ExecutionException) {
+                    } catch (e: ExecutionException) {
                         throw e.cause ?: e
                     }
                 }

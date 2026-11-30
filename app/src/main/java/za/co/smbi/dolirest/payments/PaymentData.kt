@@ -1,4 +1,4 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.payments
 
 import org.json.JSONObject
 import org.json.JSONArray
@@ -6,6 +6,9 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import za.co.smbi.dolirest.workspace.ApiException
+import za.co.smbi.dolirest.dashboard.toMillis
+import java.net.URLEncoder
 
 private fun JSONObject.txt(vararg keys: String): String =
     keys.firstNotNullOfOrNull { key ->
@@ -53,7 +56,7 @@ internal fun shiftPaymentMonth(month: PaymentMonth, offset: Int): PaymentMonth =
 internal fun paymentRangeQuery(first: PaymentMonth, endExclusive: PaymentMonth): String {
     fun day(month: PaymentMonth) = String.format(Locale.US, "%04d-%02d-01", month.year, month.month + 1)
     val filter = "(t.datep:>=:'${day(first)}') and (t.datep:<:'${day(endExclusive)}')"
-    return "&sortfield=t.rowid&sortorder=ASC&sqlfilters=" + java.net.URLEncoder.encode(filter, "UTF-8")
+    return "&sortfield=t.rowid&sortorder=ASC&sqlfilters=" + URLEncoder.encode(filter, "UTF-8")
 }
 
 internal fun mergePaymentRange(
@@ -90,7 +93,12 @@ fun lastPaymentMonths(now: Date = Date()): List<PaymentMonth> {
 }
 
 internal fun paymentMillis(row: JSONObject): Long? =
-    sequenceOf("datep", "datepaye", "date", "date_creation").mapNotNull { toMillis(row.opt(it)) }.firstOrNull()
+    sequenceOf(
+        "datep",
+        "datepaye",
+        "date",
+        "date_creation"
+    ).firstNotNullOfOrNull { toMillis(row.opt(it)) }
 
 fun paymentDate(row: JSONObject): String? {
     val millis = paymentMillis(row) ?: return null

@@ -1,4 +1,4 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.clients
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -20,6 +20,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -27,11 +29,13 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import za.co.smbi.dolirest.workspace.OfflineCache
+import za.co.smbi.dolirest.settings.applyCase
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun <T> Dropdown(
-    label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, options: List<T>, selected: T,
+    label: String, icon: ImageVector, options: List<T>, selected: T,
     text: (T) -> String, modifier: Modifier = Modifier, placeholder: String? = null, enabled: Boolean = true, onSelect: (T) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -52,9 +56,8 @@ internal fun <T> Dropdown(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ClientList(cache: OfflineCache, refresh: Int, refreshing: Boolean, onRefresh: () -> Unit, onAdd: () -> Unit, onOpen: (JSONObject) -> Unit) {
+fun ClientList(cache: OfflineCache, refresh: Int, refreshing: Boolean, showStateFilter: Boolean, onRefresh: () -> Unit, onAdd: () -> Unit, onOpen: (JSONObject) -> Unit) {
     var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var states by remember { mutableStateOf<List<StateOption>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -69,14 +72,21 @@ fun ClientList(cache: OfflineCache, refresh: Int, refreshing: Boolean, onRefresh
         loading = false
     }
     val allStates = remember(states) { listOf(StateOption("", "All states")) + states }
-    val visible = remember(rows, search, stateId, party) { filterClients(rows, search, stateId, party) }
+    val visible = remember(rows, search, stateId, party) {
+        filterClients(
+            rows,
+            search,
+            stateId,
+            party
+        )
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 1000.dp
         Column(Modifier.fillMaxSize()) {
             val searchField: @Composable (Modifier) -> Unit = { m ->
                 OutlinedTextField(search, { search = applyCase(it) }, m, singleLine = true,
-                    placeholder = { Text("Search name, address, town or phone") },
+                    placeholder = { Text("Name, address, town or phone", minLines = 1) },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     trailingIcon = {
                         if (search.isNotEmpty()) IconButton(onClick = { search = "" }) {
@@ -93,9 +103,9 @@ fun ClientList(cache: OfflineCache, refresh: Int, refreshing: Boolean, onRefresh
                 Dropdown("Show", Icons.Outlined.Groups, PartyFilter.entries, party, { it.label }, m) { party = it }
             }
             if (wide) Row(Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                searchField(Modifier.weight(1f)); stateDropdown(Modifier.width(240.dp)); partyDropdown(Modifier.width(190.dp))
+                searchField(Modifier.weight(1f)); if(showStateFilter) stateDropdown(Modifier.width(240.dp)); partyDropdown(Modifier.width(190.dp))
             } else Column(Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                searchField(Modifier.fillMaxWidth()); stateDropdown(Modifier.fillMaxWidth()); partyDropdown(Modifier.fillMaxWidth())
+                searchField(Modifier.fillMaxWidth()); if(showStateFilter) stateDropdown(Modifier.fillMaxWidth()); partyDropdown(Modifier.fillMaxWidth())
             }
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
             when {
@@ -113,7 +123,7 @@ fun ClientList(cache: OfflineCache, refresh: Int, refreshing: Boolean, onRefresh
                         Card(Modifier.fillMaxWidth().clickable { onOpen(row) }, shape = RoundedCornerShape(20.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             ListItem(
-                                colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+                                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                                 leadingContent = {
                                     Box(Modifier.size(48.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
                                         contentAlignment = Alignment.Center) {
@@ -128,7 +138,8 @@ fun ClientList(cache: OfflineCache, refresh: Int, refreshing: Boolean, onRefresh
                                             Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                         Spacer(Modifier.height(4.dp))
-                                        Text(clientType(row), Modifier.background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(30.dp))
+                                        Text(
+                                            clientType(row), Modifier.background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(30.dp))
                                             .padding(horizontal = 9.dp, vertical = 4.dp),
                                             style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onSecondaryContainer)

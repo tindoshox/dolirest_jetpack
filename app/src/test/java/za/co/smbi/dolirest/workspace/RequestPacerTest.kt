@@ -3,6 +3,7 @@ package za.co.smbi.dolirest
 import kotlinx.coroutines.CancellationException
 import org.junit.Assert.*
 import org.junit.Test
+import za.co.smbi.dolirest.workspace.RequestPacer
 
 class RequestPacerTest {
     @Test
@@ -28,9 +29,10 @@ class RequestPacerTest {
     fun cancellationBeforeRequestDoesNotRunIt() {
         var active = true
         var ran = false
-        val pacer = RequestPacer(250, { if (!active) throw CancellationException("cancelled") }, { 0L }, {
-            active = false
-        })
+        val pacer =
+            RequestPacer(250, { if (!active) throw CancellationException("cancelled") }, { 0L }, {
+                active = false
+            })
         pacer.run { Unit }
         try {
             pacer.run { ran = true }

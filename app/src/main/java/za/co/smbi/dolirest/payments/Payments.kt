@@ -1,5 +1,6 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.payments
 
+import android.util.Log
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -14,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -22,6 +24,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import za.co.smbi.dolirest.workspace.DolibarrApi
+import za.co.smbi.dolirest.workspace.OfflineCache
+import za.co.smbi.dolirest.workspace.SyncService
+import za.co.smbi.dolirest.settings.applyCase
+import za.co.smbi.dolirest.errorText
+import za.co.smbi.dolirest.invoices.PayableInvoice
+import za.co.smbi.dolirest.invoices.money
+import za.co.smbi.dolirest.invoices.payableInvoices
+import za.co.smbi.dolirest.invoices.withCustomerNames
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -64,8 +75,16 @@ fun PaymentList(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            android.util.Log.w("DolirestHttp", "Could not load payments for ${paymentMonthLabel(selectedMonth)}.", e)
-            monthError = "Could not load all payments for this month. Showing saved data. ${errorText(e)}"
+            Log.w("DolirestHttp", "Could not load payments for ${
+                paymentMonthLabel(
+                    selectedMonth
+                )
+            }.", e)
+            monthError = "Could not load all payments for this month. Showing saved data. ${
+                errorText(
+                    e
+                )
+            }"
         } finally {
             if (!syncing || cache.hasPaymentMonth(selectedMonth)) monthLoading = false
         }
@@ -80,7 +99,10 @@ fun PaymentList(
                     cache.readRows("thirdparties") ?: emptyList(),
                     cachedInvoices,
                 ),
-                withCustomerNames(cachedInvoices, cache.readRows("thirdparties") ?: emptyList()),
+                withCustomerNames(
+                    cachedInvoices,
+                    cache.readRows("thirdparties") ?: emptyList()
+                ),
                 cachedPayments,
             )
         }
@@ -94,13 +116,19 @@ fun PaymentList(
         loading = false
     }
     val visible = remember(rows, selectedMonth) { paymentsInMonth(rows, selectedMonth) }
-    val payable = remember(invoices, payments) { payableInvoices(invoices, payments) }
+    val payable = remember(invoices, payments) {
+        payableInvoices(
+            invoices,
+            payments
+        )
+    }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             ExposedDropdownMenuBox(expanded, { expanded = it }, Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 8.dp)) {
                 OutlinedTextField(
-                    paymentMonthLabel(selectedMonth), {}, Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable),
+                    paymentMonthLabel(selectedMonth), {}, Modifier.fillMaxWidth().menuAnchor(
+                        ExposedDropdownMenuAnchorType.PrimaryNotEditable),
                     readOnly = true, singleLine = true, label = { Text("Payment month") },
                     leadingIcon = { Icon(Icons.Outlined.CalendarMonth, contentDescription = null) },
                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
@@ -128,7 +156,7 @@ fun PaymentList(
                         Text(String.format(Locale.US, "%.2f", totalPaymentAmount(visible)),
                             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                     },
-                    colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 )
             }
             PullToRefreshBox(isRefreshing = syncing || monthLoading, onRefresh = { onRefresh(selectedMonth) }, modifier = Modifier.fillMaxSize()) {
@@ -214,7 +242,11 @@ internal fun InvoicePaymentPicker(
                             ) {
                                 Column(Modifier.fillMaxWidth()) {
                                     Text(
-                                        "${option.invoice.optString("ref").ifBlank { "Invoice ${option.invoice.optString("id")}" }} · ${money(option.outstanding)}",
+                                        "${option.invoice.optString("ref").ifBlank { "Invoice ${option.invoice.optString("id")}" }} · ${
+                                            money(
+                                                option.outstanding
+                                            )
+                                        }",
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -249,21 +281,24 @@ private fun PaymentCard(row: JSONObject) {
                 Spacer(Modifier.width(8.dp))
                 Text(paymentNumber(row), Modifier.weight(1f), style = bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.width(8.dp))
-                Text(paymentAmount(row), maxLines = 1, textAlign = TextAlign.End,
+                Text(
+                    paymentAmount(row), maxLines = 1, textAlign = TextAlign.End,
                     style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
             }
             Spacer(Modifier.height(4.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 val address = paymentCustomerAddress(row)
                 if (address.isNotEmpty()) {
-                    Text(paymentCustomer(row), modifier = Modifier.weight(1f, fill = false),
+                    Text(
+                        paymentCustomer(row), modifier = Modifier.weight(1f, fill = false),
                         maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(address, modifier = Modifier.weight(1f),
                         maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else Text(paymentCustomer(row), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                } else Text(
+                    paymentCustomer(row), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall)
             }
         }

@@ -6,6 +6,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.SideEffect
 import androidx.core.view.WindowCompat
+import za.co.smbi.dolirest.settings.AppSettings
 import za.co.smbi.dolirest.ui.theme.DolirestTheme
 
 class MainActivity : FragmentActivity() {

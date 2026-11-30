@@ -1,7 +1,10 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.quotations
 
 import org.json.JSONArray
 import org.json.JSONObject
+import za.co.smbi.dolirest.workspace.ApiException
+import za.co.smbi.dolirest.dashboard.toMillis
+import za.co.smbi.dolirest.reports.reportDateText
 
 private fun JSONObject.txt(vararg keys: String): String =
     keys.firstNotNullOfOrNull { key ->
@@ -30,9 +33,12 @@ fun filterQuotations(rows: List<JSONObject>, search: String, filter: QuotationFi
 }
 
 fun sortQuotationsByDate(rows: List<JSONObject>): List<JSONObject> =
-    rows.withIndex().sortedWith(compareBy<IndexedValue<JSONObject>>(
-        { toMillis(it.value.opt("date_creation") ?: it.value.opt("datec") ?: it.value.opt("date")) == null },
-        { -(toMillis(it.value.opt("date_creation") ?: it.value.opt("datec") ?: it.value.opt("date")) ?: 0L) },
+    rows.withIndex().sortedWith(compareBy(
+        { toMillis(
+            it.value.opt("date_creation") ?: it.value.opt("datec") ?: it.value.opt("date")
+        ) == null },
+        { -(toMillis(it.value.opt("date_creation") ?: it.value.opt("datec") ?: it.value.opt("date"))
+            ?: 0L) },
         { it.index },
     )).map { it.value }
 

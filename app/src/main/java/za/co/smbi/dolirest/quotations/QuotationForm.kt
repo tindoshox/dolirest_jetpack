@@ -1,4 +1,4 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.quotations
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
@@ -20,6 +20,28 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import za.co.smbi.dolirest.clients.FormField
+import za.co.smbi.dolirest.clients.SuggestField
+import za.co.smbi.dolirest.errorText
+import za.co.smbi.dolirest.invoices.InvoiceLineDraft
+import za.co.smbi.dolirest.invoices.InvoiceLineEditor
+import za.co.smbi.dolirest.invoices.customerLabel
+import za.co.smbi.dolirest.invoices.eligibleCustomers
+import za.co.smbi.dolirest.invoices.eligibleProducts
+import za.co.smbi.dolirest.invoices.estimatedTotal
+import za.co.smbi.dolirest.invoices.formatDate
+import za.co.smbi.dolirest.invoices.invoiceLinePayload
+import za.co.smbi.dolirest.invoices.lineErrors
+import za.co.smbi.dolirest.invoices.localToPicker
+import za.co.smbi.dolirest.invoices.money
+import za.co.smbi.dolirest.invoices.pickerToLocal
+import za.co.smbi.dolirest.invoices.recordIdFromResponse
+import za.co.smbi.dolirest.invoices.startOfToday
+import za.co.smbi.dolirest.workspace.ApiException
+import za.co.smbi.dolirest.workspace.DolibarrApi
+import za.co.smbi.dolirest.workspace.OfflineCache
+import za.co.smbi.dolirest.workspace.SyncService
+import java.io.IOException
 
 private const val DAY = 24L * 60 * 60 * 1000
 
@@ -34,8 +56,8 @@ fun QuotationForm(api: DolibarrApi, cache: OfflineCache, onClose: () -> Unit, on
     var loading by remember { mutableStateOf(true) }
     var customer by remember { mutableStateOf<JSONObject?>(null) }
     var customerText by remember { mutableStateOf("") }
-    var date by remember { mutableStateOf(startOfToday()) }
-    var validUntil by remember { mutableStateOf(startOfToday() + 30 * DAY) }
+    var date by remember { mutableLongStateOf(startOfToday()) }
+    var validUntil by remember { mutableLongStateOf(startOfToday() + 30 * DAY) }
     var datePicker by remember { mutableStateOf<String?>(null) }
     var reference by remember { mutableStateOf("") }
     var nextKey by remember { mutableLongStateOf(1) }
@@ -67,20 +89,34 @@ fun QuotationForm(api: DolibarrApi, cache: OfflineCache, onClose: () -> Unit, on
         val selected = customer
         if (working || selected == null || validUntil < date || lines.any(::lineErrors)) return
         val payload = try {
-            quotationDraftPayload(selected.optString("id"), date, validUntil, reference, lines.map(::invoiceLinePayload))
+            quotationDraftPayload(
+                selected.optString("id"), date, validUntil, reference, lines.map(
+                    ::invoiceLinePayload
+                )
+            )
         } catch (e: ApiException) { error = e.message; return }
         working = true
         error = null
         scope.launch {
             try {
-                val id = withContext(Dispatchers.IO) { recordIdFromResponse(api.send("POST", "proposals", payload)) }
+                val id = withContext(Dispatchers.IO) {
+                    recordIdFromResponse(
+                        api.send(
+                            "POST",
+                            "proposals",
+                            payload
+                        )
+                    )
+                }
                 if (id != null) withContext(Dispatchers.IO) {
                     runCatching { SyncService.refreshClientQuotations(api, cache, selected.optString("id"), id) }
                 }
                 working = false
                 onDone(id != null)
             } catch (e: Exception) {
-                error = if (e is java.io.IOException) "Could not reach Dolibarr. Check your internet connection and try again." else errorText(e)
+                error = if (e is IOException) "Could not reach Dolibarr. Check your internet connection and try again." else errorText(
+                    e
+                )
                 working = false
             }
         }
@@ -114,7 +150,12 @@ fun QuotationForm(api: DolibarrApi, cache: OfflineCache, onClose: () -> Unit, on
                         if (customer != null && customerLabel(customer!!) != text) customer = null
                     },
                     "Customer *", Icons.Outlined.Person,
-                    labels.filter { customerText.isBlank() || it.contains(customerText.trim(), true) }.take(50),
+                    labels.filter {
+                        customerText.isBlank() || it.contains(
+                            customerText.trim(),
+                            true
+                        )
+                    }.take(50),
                     hint = "Search customer name",
                     error = if (submitted && customer == null) "Choose a customer from the list." else null,
                     onPick = { picked ->
@@ -128,15 +169,28 @@ fun QuotationForm(api: DolibarrApi, cache: OfflineCache, onClose: () -> Unit, on
                     OutlinedButton({ datePicker = "date" }, Modifier.weight(1f)) {
                         Icon(Icons.Outlined.CalendarToday, contentDescription = null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Quotation date: ${formatDate(date)}", maxLines = 1)
+                        Text("Quotation date: ${
+                            formatDate(
+                                date
+                            )
+                        }", maxLines = 1)
                     }
                     OutlinedButton({ datePicker = "valid" }, Modifier.weight(1f)) {
                         Icon(Icons.Outlined.Event, contentDescription = null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Valid until: ${formatDate(validUntil)}", maxLines = 1)
+                        Text("Valid until: ${
+                            formatDate(
+                                validUntil
+                            )
+                        }", maxLines = 1)
                     }
                 }
-                FormField(reference, { reference = it }, "Customer PO / Reference (optional)", Icons.Outlined.Tag)
+                FormField(Modifier,
+                    reference,
+                    { reference = it },
+                    "Customer PO / Reference (optional)",
+                    Icons.Outlined.Tag
+                )
 
                 Text("Line items", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 if (!loading && products.isEmpty()) Text(
@@ -146,7 +200,8 @@ fun QuotationForm(api: DolibarrApi, cache: OfflineCache, onClose: () -> Unit, on
                 )
                 lines.forEachIndexed { index, line ->
                     key(line.key) {
-                        InvoiceLineEditor(index, line, products, submitted, lines.size > 1,
+                        InvoiceLineEditor(
+                            index, line, products, submitted, lines.size > 1,
                             onChange = { change -> update(line.key, change) },
                             onRemove = { lines = lines.filter { it.key != line.key } })
                     }
@@ -156,7 +211,11 @@ fun QuotationForm(api: DolibarrApi, cache: OfflineCache, onClose: () -> Unit, on
                     Spacer(Modifier.width(6.dp))
                     Text("Add item")
                 }
-                Text("Estimated total including tax: ${money(estimatedTotal(lines))}", Modifier.fillMaxWidth(),
+                Text("Estimated total including tax: ${
+                    money(
+                        estimatedTotal(lines)
+                    )
+                }", Modifier.fillMaxWidth(),
                     textAlign = TextAlign.End, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(24.dp))
             }
@@ -164,13 +223,17 @@ fun QuotationForm(api: DolibarrApi, cache: OfflineCache, onClose: () -> Unit, on
     }
 
     datePicker?.let { which ->
-        val state = rememberDatePickerState(initialSelectedDateMillis = localToPicker(if (which == "date") date else validUntil))
+        val state = rememberDatePickerState(initialSelectedDateMillis = localToPicker(
+            if (which == "date") date else validUntil
+        )
+        )
         DatePickerDialog(
             onDismissRequest = { datePicker = null },
             confirmButton = {
                 TextButton(onClick = {
                     state.selectedDateMillis?.let { picked ->
-                        val local = pickerToLocal(picked)
+                        val local =
+                            pickerToLocal(picked)
                         if (which == "date") { date = local; if (validUntil < local) validUntil = local }
                         else validUntil = maxOf(local, date)
                     }

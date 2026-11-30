@@ -13,6 +13,10 @@ import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import za.co.smbi.dolirest.invoices.InvoiceDetails
+import za.co.smbi.dolirest.workspace.Credentials
+import za.co.smbi.dolirest.workspace.DolibarrApi
+import za.co.smbi.dolirest.workspace.OfflineCache
 import java.io.File
 import java.util.UUID
 

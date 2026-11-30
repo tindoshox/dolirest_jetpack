@@ -1,8 +1,18 @@
 package za.co.smbi.dolirest
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
+import za.co.smbi.dolirest.quotations.QuotationFilter
+import za.co.smbi.dolirest.quotations.filterQuotations
+import za.co.smbi.dolirest.quotations.quotationDocumentPath
+import za.co.smbi.dolirest.quotations.quotationDraftPayload
+import za.co.smbi.dolirest.reports.ReportDefinition
+import za.co.smbi.dolirest.reports.activeRows
+import za.co.smbi.dolirest.reports.reportDateText
+import za.co.smbi.dolirest.reports.reportPeriods
+import za.co.smbi.dolirest.workspace.ApiException
 import java.util.Calendar
 
 class ReportsDataTest {
@@ -53,16 +63,31 @@ class QuotationDataTest {
 
     @Test fun documentPath() {
         assertEquals("PR1/PR1.pdf", quotationDocumentPath(q("1", "PR1")))
-        org.junit.Assert.assertThrows(ApiException::class.java) { quotationDocumentPath(q("1", "")) }
+        org.junit.Assert.assertThrows(ApiException::class.java) {
+            quotationDocumentPath(
+                q(
+                    "1",
+                    ""
+                )
+            )
+        }
     }
 
     @Test fun draftPayload() {
         val c = Calendar.getInstance().apply { clear(); set(2026, Calendar.JANUARY, 2) }.timeInMillis
-        val body = quotationDraftPayload("7", c, c, " X ", listOf(org.json.JSONObject().put("desc", "a")))
+        val body = quotationDraftPayload("7", c, c, " X ", listOf(JSONObject().put("desc", "a")))
         assertEquals(7, body.getInt("socid"))
         assertEquals("2026-01-02", body.getString("date"))
         assertEquals("X", body.getString("ref_client"))
-        org.junit.Assert.assertThrows(ApiException::class.java) { quotationDraftPayload("7", c, c, "", emptyList()) }
+        org.junit.Assert.assertThrows(ApiException::class.java) {
+            quotationDraftPayload(
+                "7",
+                c,
+                c,
+                "",
+                emptyList()
+            )
+        }
     }
 }
 

@@ -3,11 +3,25 @@ package za.co.smbi.dolirest
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import za.co.smbi.dolirest.clients.ClientDraft
+import za.co.smbi.dolirest.clients.PartyKind
+import za.co.smbi.dolirest.clients.clientPayload
+import za.co.smbi.dolirest.clients.resolveCountryId
+import za.co.smbi.dolirest.clients.statesForCountry
+import za.co.smbi.dolirest.clients.suggestLocationValues
+import za.co.smbi.dolirest.clients.validateClientEmail
+import za.co.smbi.dolirest.clients.validateClientName
 
 class ClientFormDataTest {
     @Test
     fun payloadMatchesOriginal() {
-        val body = clientPayload(ClientDraft(name = " Acme ", countryId = "193", kind = PartyKind.Supplier))
+        val body = clientPayload(
+            ClientDraft(
+                name = " Acme ",
+                countryId = "193",
+                kind = PartyKind.Supplier
+            )
+        )
         assertEquals("Acme", body.getString("name"))
         assertEquals(193, body.getInt("country_id"))
         assertTrue(body.isNull("state_id"))
@@ -41,7 +55,9 @@ class ClientFormDataTest {
     fun locationSuggestions() {
         val values = listOf("Johannesburg", "Johanesburg", "Pretoria", "Port Elizabeth")
         assertEquals(listOf("Pretoria"), suggestLocationValues("pret", values))
-        assertEquals(listOf("Johannesburg", "Johanesburg"), suggestLocationValues("johannesburg", values))
+        assertEquals(listOf("Johannesburg", "Johanesburg"),
+            suggestLocationValues("johannesburg", values)
+        )
         assertTrue(suggestLocationValues("", values).isEmpty())
     }
 }

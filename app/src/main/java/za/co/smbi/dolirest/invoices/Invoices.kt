@@ -1,5 +1,6 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.invoices
 
+import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -8,10 +9,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -19,7 +20,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -29,11 +29,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import za.co.smbi.dolirest.workspace.DolibarrApi
+import za.co.smbi.dolirest.workspace.OfflineCache
+import za.co.smbi.dolirest.StatusBadge
+import za.co.smbi.dolirest.workspace.SyncService
+import za.co.smbi.dolirest.settings.applyCase
+import za.co.smbi.dolirest.dashboard.invoiceStatus
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InvoiceList(cache: OfflineCache, api: DolibarrApi, showProduct: Boolean, refresh: Int, syncing: Boolean,
-    onRefresh: () -> Unit, onAdd: () -> Unit, onMessage: (String) -> Unit, onOpen: (JSONObject) -> Unit) {
+                onRefresh: () -> Unit, onAdd: () -> Unit, onMessage: (String) -> Unit, onOpen: (JSONObject) -> Unit) {
     var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var search by rememberSaveable { mutableStateOf("") }
@@ -43,11 +48,21 @@ fun InvoiceList(cache: OfflineCache, api: DolibarrApi, showProduct: Boolean, ref
     var lineErrorReported by remember(refresh) { mutableStateOf(false) }
     LaunchedEffect(cache, refresh) {
         rows = withContext(Dispatchers.IO) {
-            withCustomerNames(cache.readRows("invoices") ?: emptyList(), cache.readRows("thirdparties") ?: emptyList())
+            withCustomerNames(
+                cache.readRows("invoices") ?: emptyList(),
+                cache.readRows("thirdparties") ?: emptyList()
+            )
         }
         loading = false
     }
-    val visible = remember(rows, search, filter, dueDate) { filterInvoices(rows, search, filter, dueDate) }
+    val visible = remember(rows, search, filter, dueDate) {
+        filterInvoices(
+            rows,
+            search,
+            filter,
+            dueDate
+        )
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 700.dp
@@ -95,7 +110,7 @@ fun InvoiceList(cache: OfflineCache, api: DolibarrApi, showProduct: Boolean, ref
                     loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     visible.isEmpty() -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Outlined.ReceiptLong, contentDescription = null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(8.dp))
                         Text("No invoices found", fontWeight = FontWeight.Bold)
                         Text(if (filter == InvoiceFilter.Open && dueDate != null) "Try a different due date or clear the filter."
@@ -119,7 +134,10 @@ fun InvoiceList(cache: OfflineCache, api: DolibarrApi, showProduct: Boolean, ref
             icon = { Icon(Icons.Rounded.Add, contentDescription = null) }, text = { Text("New invoice") })
     }
     if (showDuePicker) {
-        val state = rememberDatePickerState(initialSelectedDateMillis = localToPicker(dueDate ?: startOfToday()))
+        val state = rememberDatePickerState(initialSelectedDateMillis = localToPicker(
+            dueDate ?: startOfToday()
+        )
+        )
         DatePickerDialog(
             onDismissRequest = { showDuePicker = false },
             confirmButton = { TextButton(onClick = {
@@ -133,7 +151,7 @@ fun InvoiceList(cache: OfflineCache, api: DolibarrApi, showProduct: Boolean, ref
 
 @Composable
 private fun InvoiceCard(row: JSONObject, cache: OfflineCache, api: DolibarrApi, showProduct: Boolean,
-    refresh: Int, onLineError: () -> Unit, onClick: () -> Unit) {
+                        refresh: Int, onLineError: () -> Unit, onClick: () -> Unit) {
     val due = formattedInvoiceDueDate(row)
     val address = invoiceClientAddress(row)
     val id = row.optString("id")
@@ -148,7 +166,7 @@ private fun InvoiceCard(row: JSONObject, cache: OfflineCache, api: DolibarrApi, 
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            android.util.Log.w("DolirestHttp", "Could not load lines for invoice $id.", e)
+            Log.w("DolirestHttp", "Could not load lines for invoice $id.", e)
             onLineError()
         }
     }
@@ -157,7 +175,7 @@ private fun InvoiceCard(row: JSONObject, cache: OfflineCache, api: DolibarrApi, 
         Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(34.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.ReceiptLong, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                Icon(Icons.AutoMirrored.Rounded.ReceiptLong, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
             }
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {

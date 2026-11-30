@@ -1,7 +1,9 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.invoices
 
 import org.json.JSONArray
 import org.json.JSONObject
+import za.co.smbi.dolirest.workspace.ApiException
+import za.co.smbi.dolirest.clients.isCustomer
 import java.time.Instant
 import java.time.ZoneId
 

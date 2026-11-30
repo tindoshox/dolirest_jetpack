@@ -3,6 +3,10 @@ package za.co.smbi.dolirest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import za.co.smbi.dolirest.clients.PartyFilter
+import za.co.smbi.dolirest.clients.clientName
+import za.co.smbi.dolirest.clients.clientType
+import za.co.smbi.dolirest.clients.filterClients
 
 class ClientDataTest {
     private fun row(json: String) = JSONObject(json)
@@ -13,14 +17,39 @@ class ClientDataTest {
     )
 
     @Test fun filtersByPartyAndSortsCaseInsensitively() {
-        assertEquals(listOf("bravo", "Charlie"), filterClients(rows, "", "", PartyFilter.Customers).map { clientName(it) })
-        assertEquals(listOf("Alpha", "Charlie"), filterClients(rows, "", "", PartyFilter.Suppliers).map { clientName(it) })
-        assertEquals(listOf("Alpha", "bravo", "Charlie"), filterClients(rows, "", "", PartyFilter.All).map { clientName(it) })
+        assertEquals(listOf("bravo", "Charlie"), filterClients(
+            rows,
+            "",
+            "",
+            PartyFilter.Customers
+        ).map { clientName(it) })
+        assertEquals(listOf("Alpha", "Charlie"), filterClients(
+            rows,
+            "",
+            "",
+            PartyFilter.Suppliers
+        ).map { clientName(it) })
+        assertEquals(listOf("Alpha", "bravo", "Charlie"), filterClients(
+            rows,
+            "",
+            "",
+            PartyFilter.All
+        ).map { clientName(it) })
     }
 
     @Test fun searchesFieldsAndState() {
-        assertEquals(listOf("Alpha"), filterClients(rows, "main", "", PartyFilter.All).map { clientName(it) })
-        assertEquals(listOf("bravo"), filterClients(rows, "", "7", PartyFilter.All).map { clientName(it) })
+        assertEquals(listOf("Alpha"), filterClients(
+            rows,
+            "main",
+            "",
+            PartyFilter.All
+        ).map { clientName(it) })
+        assertEquals(listOf("bravo"), filterClients(
+            rows,
+            "",
+            "7",
+            PartyFilter.All
+        ).map { clientName(it) })
     }
 
     @Test fun searchesAddressTownAndEveryPhoneField() {
@@ -34,11 +63,19 @@ class ClientDataTest {
         val queries = listOf("MAIN", "first", "second", "third", "cape", "durban",
             "111", "222", "333", "444", "555", "666")
         queries.forEach { query ->
-            assertEquals("Searching for $query", listOf(client), filterClients(listOf(client), " $query ", "7", PartyFilter.Customers))
-            assertEquals("State filter for $query", emptyList<JSONObject>(), filterClients(listOf(client), query, "8", PartyFilter.Customers))
-            assertEquals("Party filter for $query", emptyList<JSONObject>(), filterClients(listOf(client), query, "", PartyFilter.Suppliers))
+            assertEquals("Searching for $query", listOf(client),
+                filterClients(listOf(client), " $query ", "7", PartyFilter.Customers)
+            )
+            assertEquals("State filter for $query", emptyList<JSONObject>(),
+                filterClients(listOf(client), query, "8", PartyFilter.Customers)
+            )
+            assertEquals("Party filter for $query", emptyList<JSONObject>(),
+                filterClients(listOf(client), query, "", PartyFilter.Suppliers)
+            )
         }
-        assertEquals(emptyList<JSONObject>(), filterClients(listOf(client), "not present", "", PartyFilter.All))
+        assertEquals(emptyList<JSONObject>(),
+            filterClients(listOf(client), "not present", "", PartyFilter.All)
+        )
     }
 
     @Test fun typeLabels() {

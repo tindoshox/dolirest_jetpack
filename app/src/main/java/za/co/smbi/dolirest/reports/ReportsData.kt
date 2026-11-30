@@ -1,4 +1,4 @@
-package za.co.smbi.dolirest
+package za.co.smbi.dolirest.reports
 
 import org.json.JSONObject
 import java.util.Calendar
@@ -51,7 +51,7 @@ data class ReportDefinition(
 /** Keeps states Dolibarr marks active; rows without an `active` field are kept. */
 fun activeRows(rows: List<JSONObject>): List<JSONObject> = rows.filter { row ->
     val v = row.opt("active")?.takeUnless { it == JSONObject.NULL }?.toString()?.trim()?.lowercase()
-    v == null || v.isEmpty() || (v != "0" && v != "false")
+    v.isNullOrEmpty() || (v != "0" && v != "false")
 }
 
 private val shortMonths = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
