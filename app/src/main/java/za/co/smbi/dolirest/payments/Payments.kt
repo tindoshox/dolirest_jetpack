@@ -170,7 +170,7 @@ fun PaymentList(
 }
 
 @Composable
-private fun InvoicePaymentPicker(
+internal fun InvoicePaymentPicker(
     invoices: List<PayableInvoice>,
     onDismiss: () -> Unit,
     onSelect: (PayableInvoice) -> Unit,

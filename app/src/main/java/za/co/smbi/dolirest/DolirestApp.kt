@@ -623,7 +623,13 @@ private fun WorkspaceScreen(
                             onDeleted = { detail = null; refresh++ },
                             onMessage = { m -> scope.launch { snackbar.showSnackbar(m) } })
                         else if (detail != null) Details(selected, detail!!)
-                        else if (selected.endpoint.isEmpty()) Dashboard(cache, refresh, lastSynced, syncing, { runSync(manual = true) }, { select(it) }) { row -> select(invoicesTab); detail = row }
+                        else if (selected.endpoint.isEmpty()) Dashboard(
+                            cache, refresh, lastSynced, syncing, { runSync(manual = true) }, { select(it) },
+                            onOpenInvoice = { row -> select(invoicesTab); detail = row },
+                            onNewClient = { creatingClient = true },
+                            onNewInvoice = { invoiceForm = null; creatingInvoice = true },
+                            onAddPayment = { invoice, due -> paymentFor = invoice to due },
+                        )
                         else if (selected.endpoint == "thirdparties") listStateHolder.SaveableStateProvider(selected.endpoint) {
                             ClientList(cache, refresh, refreshing, { scopedRefresh { SyncService.refreshEndpoint(api, cache, "thirdparties") } }, onAdd = { creatingClient = true }) { detail = it }
                         }
@@ -875,10 +881,12 @@ private fun WelcomeBanner(identity: DashboardIdentity?, syncing: Boolean, onRefr
 private fun Dashboard(
     cache: OfflineCache, refresh: Int, lastSynced: Long?, syncing: Boolean,
     onRefresh: () -> Unit, onSelect: (Tab) -> Unit, onOpenInvoice: (JSONObject) -> Unit,
+    onNewClient: () -> Unit, onNewInvoice: () -> Unit, onAddPayment: (JSONObject, Double) -> Unit,
 ) {
     var identity by remember { mutableStateOf<DashboardIdentity?>(null) }
     var invoices by remember { mutableStateOf<List<JSONObject>?>(null) }
     var payments by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var showPaymentPicker by remember { mutableStateOf(false) }
     LaunchedEffect(refresh) {
         withContext(Dispatchers.IO) {
             identity = dashboardIdentity(cache.readObject("company"), cache.readObject("user"))
@@ -908,11 +916,20 @@ private fun Dashboard(
                 SectionHeading("Shortcuts", "Jump back into your work")
                 Spacer(Modifier.height(12.dp))
                 val shortcuts: List<@Composable (Modifier) -> Unit> = listOf(
-                    { m -> QuickAction(Icons.Rounded.Groups, "Clients", "Customers and suppliers", m) { onSelect(clientsTab) } },
-                    { m -> QuickAction(Icons.AutoMirrored.Rounded.ReceiptLong, "Invoices", "Review your invoices", m) { onSelect(invoicesTab) } },
+                    { m -> QuickAction(Icons.Rounded.Payments, "Add payment", "Record a payment on an open invoice", m) { showPaymentPicker = true } },
+                    { m -> QuickAction(Icons.AutoMirrored.Rounded.ReceiptLong, "New invoice", "Create an invoice", m) { onNewInvoice() } },
+                    { m -> QuickAction(Icons.Rounded.PersonAdd, "New client", "Add a customer or supplier", m) { onNewClient() } },
                 )
                 if (wide) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { shortcuts.forEach { it(Modifier.weight(1f)) } }
                 else Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { shortcuts.forEach { it(Modifier.fillMaxWidth()) } }
+                if (showPaymentPicker) InvoicePaymentPicker(
+                    invoices = payableInvoices(list, payments),
+                    onDismiss = { showPaymentPicker = false },
+                    onSelect = { option ->
+                        showPaymentPicker = false
+                        onAddPayment(option.invoice, option.outstanding)
+                    },
+                )
                 Spacer(Modifier.height(28.dp))
                 SectionHeading("Recent invoices", "Latest invoices available on this device", "View all") { onSelect(invoicesTab) }
                 Spacer(Modifier.height(12.dp))
