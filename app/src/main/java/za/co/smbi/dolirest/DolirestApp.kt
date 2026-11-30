@@ -7,7 +7,6 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
@@ -32,7 +31,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -40,8 +41,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -55,11 +57,13 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import kotlin.time.Duration.Companion.milliseconds
 
 internal fun errorText(error: Exception): String = when (error) {
     is IOException -> "Could not reach Dolibarr. Check your internet connection and try again."
@@ -77,6 +81,8 @@ fun DolirestApp(settings: AppSettings) {
     var locked by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var pausedAt by remember { mutableLongStateOf(0L) }
+    var opened by remember { mutableStateOf(false) }
+    val cache = remember(credentials) { OfflineCache(context) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     LaunchedEffect(store) {
@@ -118,6 +124,7 @@ fun DolirestApp(settings: AppSettings) {
             val prompt = BiometricPrompt(activity, ContextCompat.getMainExecutor(context),
                 object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        opened = true
                         locked = false
                         notice = null
                     }
@@ -138,18 +145,20 @@ fun DolirestApp(settings: AppSettings) {
     }
 
     fun expire() {
-        try { store.clear(); OfflineCache(context).clear() } catch (_: Exception) {}
+        try { cache.clear(); store.clear() } catch (_: Exception) {}
         credentials = null
+        opened = false
         locked = false
         notice = "Your Dolibarr connection expired. Please reconnect. Saved data was cleared."
     }
 
     fun reset() {
         try {
+            cache.clear()
             store.clear()
             settings.reset()
-            OfflineCache(context).clear()
             credentials = null
+            opened = false
             locked = false
             notice = "Local credentials were removed."
         } catch (error: Exception) {
@@ -157,28 +166,43 @@ fun DolirestApp(settings: AppSettings) {
         }
     }
 
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        when {
-            !ready -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
-            locked -> PinScreen(notice, credentials != null, canBiometric && settings.biometric, promptBiometric, onUnlock = { pin ->
+    AppSafeArea {
+        val lockScreen: @Composable () -> Unit = {
+            PinScreen(notice, credentials != null, canBiometric && settings.biometric, promptBiometric, onUnlock = { pin ->
                 if (pin == credentials?.pin) {
+                    opened = true
                     locked = false
                     notice = null
                 } else notice = "Incorrect PIN."
             }, onReset = ::reset)
+        }
+        when {
+            !ready -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+            locked && !opened -> lockScreen()
             credentials == null -> ConnectScreen(notice) { value ->
                 store.save(value)
                 credentials = value
+                opened = true
                 notice = null
             }
-            else -> WorkspaceScreen(credentials!!, settings, canBiometric, onLogout = ::reset, onUnauthorized = ::expire)
+            else -> {
+                val workspaceCredentials = credentials!!
+                WorkspaceScreen(workspaceCredentials, settings, canBiometric, cache, locked, lockScreen,
+                    onLogout = ::reset, onUnauthorized = { if (credentials == workspaceCredentials) expire() })
+            }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun AppSafeArea(content: @Composable () -> Unit) {
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Box(Modifier.fillMaxSize().safeDrawingPadding()) { content() }
+    }
+}
+
 @Composable
 private fun ScrollableCenter(content: @Composable () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
@@ -190,12 +214,11 @@ private fun ScrollableCenter(content: @Composable () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 internal fun Modifier.revealOnFocus(): Modifier = composed {
     val requester = remember { BringIntoViewRequester() }
     val scope = rememberCoroutineScope()
     this.bringIntoViewRequester(requester).onFocusEvent { state ->
-        if (state.isFocused) scope.launch { delay(300); requester.bringIntoView() }
+        if (state.isFocused) scope.launch { delay(300.milliseconds); requester.bringIntoView() }
     }
 }
 
@@ -315,7 +338,7 @@ private data class Tab(
 private val homeTab = Tab("Overview", "", "Home", Icons.Outlined.SpaceDashboard, Icons.Rounded.SpaceDashboard)
 private val clientsTab = Tab("Clients", "thirdparties", icon = Icons.Outlined.Groups, selectedIcon = Icons.Rounded.Groups)
 private val quotationsTab = Tab("Quotations", "proposals", icon = Icons.Outlined.RequestQuote, selectedIcon = Icons.Rounded.RequestQuote)
-private val invoicesTab = Tab("Invoices", "invoices", icon = Icons.Outlined.ReceiptLong, selectedIcon = Icons.Rounded.ReceiptLong)
+private val invoicesTab = Tab("Invoices", "invoices", icon = Icons.AutoMirrored.Outlined.ReceiptLong, selectedIcon = Icons.AutoMirrored.Rounded.ReceiptLong)
 private val paymentsTab = Tab("Payments", "paiements", icon = Icons.Outlined.Payments, selectedIcon = Icons.Rounded.Payments)
 private val reportsTab = Tab("Reports", "reports", icon = Icons.Outlined.BarChart, selectedIcon = Icons.Rounded.BarChart)
 private val baseTabs = listOf(homeTab, clientsTab, invoicesTab, paymentsTab)
@@ -328,7 +351,8 @@ private fun BrandMark(size: Int) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WorkspaceScreen(
-    credentials: Credentials, settings: AppSettings, canBiometric: Boolean, onLogout: () -> Unit, onUnauthorized: () -> Unit,
+    credentials: Credentials, settings: AppSettings, canBiometric: Boolean, cache: OfflineCache,
+    locked: Boolean, lockScreen: @Composable () -> Unit, onLogout: () -> Unit, onUnauthorized: () -> Unit,
 ) {
     val currentUnauthorized by rememberUpdatedState(onUnauthorized)
     val api = remember(credentials) {
@@ -337,6 +361,7 @@ private fun WorkspaceScreen(
         }
     }
     var about by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
@@ -344,9 +369,9 @@ private fun WorkspaceScreen(
     var tabs by remember { mutableStateOf(baseTabs) }
     var selected by remember { mutableStateOf(homeTab) }
     val history = remember { mutableStateListOf<Tab>() }
-    var overflow by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<JSONObject?>(null) }
+    val listStateHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     var creatingClient by remember { mutableStateOf(false) }
     var invoiceForm by remember { mutableStateOf<JSONObject?>(null) }
     var editingClient by remember { mutableStateOf<JSONObject?>(null) }
@@ -354,14 +379,14 @@ private fun WorkspaceScreen(
     var creatingInvoice by remember { mutableStateOf(false) }
     var creatingQuotation by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
-    val cache = remember { OfflineCache(context) }
     var syncing by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var syncLabel by remember { mutableStateOf("") }
     var syncFraction by remember { mutableFloatStateOf(0f) }
     var lastSynced by remember { mutableStateOf(cache.lastSynced()) }
     var lastBack by remember { mutableLongStateOf(0L) }
-    val useRail = LocalConfiguration.current.screenWidthDp >= 600
+    val windowWidth = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
+    val useRail = windowWidth >= 600.dp
 
     fun enableBiometric() {
         val activity = context as? FragmentActivity
@@ -391,26 +416,35 @@ private fun WorkspaceScreen(
 
     fun runSync(manual: Boolean) {
         if (syncing) return
+        syncing = true
         scope.launch {
-            syncing = true
             syncFraction = 0f
+            var progressStep = -1
+            val job = coroutineContext[Job]
             try {
                 withContext(Dispatchers.IO) {
-                    SyncService.sync(api, cache) { step, total, label ->
-                        syncLabel = label
-                        syncFraction = step / total.toFloat()
+                    SyncService.sync(api, cache, manual = manual, checkActive = { job?.ensureActive() }) { step, total, label ->
+                        scope.launch {
+                            if (progressStep != step) {
+                                progressStep = step
+                                refresh++
+                            }
+                            syncLabel = label
+                            syncFraction = step / total.toFloat()
+                        }
                     }
                 }
                 lastSynced = cache.lastSynced()
                 refresh++
-                if (manual) snackbar.showSnackbar("Sync complete")
+                if (manual) scope.launch { snackbar.showSnackbar("Sync complete") }
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: Exception) {
+                refresh++
                 val offline = failure is IOException
                 val message = if (offline && cache.lastSynced() != null) "You're offline. Showing data saved on this device."
                 else errorText(failure)
-                if (manual || cache.lastSynced() == null) snackbar.showSnackbar(message)
+                scope.launch { snackbar.showSnackbar(message) }
             } finally {
                 syncing = false
             }
@@ -436,9 +470,9 @@ private fun WorkspaceScreen(
         }
     }
 
-    LaunchedEffect(api) {
+    LaunchedEffect(api, locked) {
         val stale = cache.lastSynced()?.let { System.currentTimeMillis() - it > 15 * 60_000 } ?: true
-        if (stale) runSync(manual = false)
+        if (!locked && stale) runSync(manual = false)
     }
 
     LaunchedEffect(refresh) {
@@ -451,9 +485,16 @@ private fun WorkspaceScreen(
         }
     }
 
-    BackHandler(enabled = about) { about = false }
+    if (locked) {
+        lockScreen()
+        return
+    }
 
-    BackHandler {
+    BackHandler(enabled = about || showSettings) {
+        if (about) about = false else showSettings = false
+    }
+
+    BackHandler(enabled = !about && !showSettings) {
         when {
             drawerState.isOpen -> scope.launch { drawerState.close() }
             detail != null -> detail = null
@@ -509,41 +550,6 @@ private fun WorkspaceScreen(
                         IconButton(onClick = { runSync(manual = true) }, enabled = !syncing) {
                             Icon(Icons.Rounded.Sync, contentDescription = "Sync now")
                         }
-                        Box {
-                            IconButton(onClick = { overflow = true }) {
-                                Icon(Icons.Rounded.MoreVert, contentDescription = "Settings")
-                            }
-                            DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }) {
-                                DropdownMenuItem(
-                                    leadingIcon = { Icon(if (settings.darkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode, contentDescription = null) },
-                                    text = { Text(if (settings.darkMode) "Light theme" else "Dark theme") },
-                                    onClick = { overflow = false; settings.updateDarkMode(!settings.darkMode) },
-                                )
-                                DropdownMenuItem(
-                                    leadingIcon = { Icon(if (settings.uppercase) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank, contentDescription = null) },
-                                    text = { Text("Uppercase text fields") },
-                                    onClick = { overflow = false; settings.updateUppercase(!settings.uppercase) },
-                                )
-                                DropdownMenuItem(
-                                    leadingIcon = { Icon(if (settings.biometric) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank, contentDescription = null) },
-                                    text = { Text("Fingerprint / Face unlock") },
-                                    onClick = {
-                                        overflow = false
-                                        if (settings.biometric) settings.updateBiometric(false) else enableBiometric()
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    leadingIcon = { Icon(Icons.Outlined.Info, contentDescription = null) },
-                                    text = { Text("About Dolirest") },
-                                    onClick = { overflow = false; about = true },
-                                )
-                                DropdownMenuItem(
-                                    leadingIcon = { Icon(Icons.Outlined.Logout, contentDescription = null) },
-                                    text = { Text("Log out and clear data") },
-                                    onClick = { overflow = false; confirmLogout = true },
-                                )
-                            }
-                        }
                         Spacer(Modifier.width(4.dp))
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -564,6 +570,13 @@ private fun WorkspaceScreen(
                                 label = { Text(tab.label) },
                             )
                         }
+                        Spacer(Modifier.weight(1f))
+                        NavigationRailItem(
+                            selected = false,
+                            onClick = { showSettings = true },
+                            icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
+                            label = { Text("Settings") },
+                        )
                     }
                 }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
@@ -571,7 +584,7 @@ private fun WorkspaceScreen(
                         if (syncing) {
                             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                                 LinearProgressIndicator(progress = { syncFraction }, Modifier.fillMaxWidth())
-                                Text("Syncing $syncLabel…", style = MaterialTheme.typography.labelSmall,
+                                Text("Syncing $syncLabel… Completed lists are saved as they finish.", style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
@@ -611,24 +624,42 @@ private fun WorkspaceScreen(
                             onMessage = { m -> scope.launch { snackbar.showSnackbar(m) } })
                         else if (detail != null) Details(selected, detail!!)
                         else if (selected.endpoint.isEmpty()) Dashboard(cache, refresh, lastSynced, syncing, { runSync(manual = true) }, { select(it) }) { row -> select(invoicesTab); detail = row }
-                        else if (selected.endpoint == "thirdparties") ClientList(cache, refresh, refreshing, { scopedRefresh { SyncService.refreshEndpoint(api, cache, "thirdparties") } }, onAdd = { creatingClient = true }) { detail = it }
-                        else if (selected.endpoint == "invoices") InvoiceList(cache, refresh, syncing || refreshing, { scopedRefresh { SyncService.refreshEndpoint(api, cache, "invoices") } }, onAdd = { invoiceForm = null; creatingInvoice = true }) { detail = it }
-                        else if (selected.endpoint == "proposals") QuotationList(cache, refresh, syncing || refreshing,
-                            { scopedRefresh { SyncService.refreshEndpoint(api, cache, "proposals") } }, onAdd = { creatingQuotation = true }) { detail = it }
-                        else if (selected.endpoint == "paiements") PaymentList(
-                            cache, refresh, syncing || refreshing,
-                            onAddPayment = { invoice, due -> paymentFor = invoice to due },
-                            onRefresh = { month -> scopedRefresh { SyncService.refreshPaymentsFrom(api, cache, month) } },
-                        )
-                        else if (selected.endpoint == "reports") Reports(cache, api) { m -> scope.launch { snackbar.showSnackbar(m) } }
-                        else RecordList(cache, selected, refresh) { detail = it }
+                        else if (selected.endpoint == "thirdparties") listStateHolder.SaveableStateProvider(selected.endpoint) {
+                            ClientList(cache, refresh, refreshing, { scopedRefresh { SyncService.refreshEndpoint(api, cache, "thirdparties") } }, onAdd = { creatingClient = true }) { detail = it }
+                        }
+                        else if (selected.endpoint == "invoices") listStateHolder.SaveableStateProvider(selected.endpoint) {
+                            InvoiceList(cache, api, settings.showInvoiceProduct, refresh, syncing || refreshing,
+                                { scopedRefresh { SyncService.refreshEndpoint(api, cache, "invoices") } },
+                                onAdd = { invoiceForm = null; creatingInvoice = true },
+                                onMessage = { m -> scope.launch { snackbar.showSnackbar(m) } }) { detail = it }
+                        }
+                        else if (selected.endpoint == "proposals") listStateHolder.SaveableStateProvider(selected.endpoint) {
+                            QuotationList(cache, refresh, syncing || refreshing,
+                                { scopedRefresh { SyncService.refreshEndpoint(api, cache, "proposals") } }, onAdd = { creatingQuotation = true }) { detail = it }
+                        }
+                        else if (selected.endpoint == "paiements") listStateHolder.SaveableStateProvider(selected.endpoint) {
+                            PaymentList(
+                                cache, api, refresh, syncing || refreshing,
+                                onAddPayment = { invoice, due -> paymentFor = invoice to due },
+                                onRefresh = { month -> scopedRefresh { SyncService.refreshPaymentMonth(api, cache, month) } },
+                            )
+                        }
+                        else if (selected.endpoint == "reports") listStateHolder.SaveableStateProvider(selected.endpoint) {
+                            Reports(cache, api) { m -> scope.launch { snackbar.showSnackbar(m) } }
+                        }
+                        else listStateHolder.SaveableStateProvider(selected.endpoint) {
+                            RecordList(cache, selected, refresh) { detail = it }
+                        }
                     }
                 }
             }
         }
     }
 
-    if (about) AboutScreen { about = false } else if (paymentFor != null) PaymentForm(api, paymentFor!!.first, paymentFor!!.second, onClose = { paymentFor = null }, onSaved = { id ->
+    if (about) AboutScreen { about = false }
+    else if (showSettings) SettingsScreen(settings, snackbar, onClose = { showSettings = false },
+        onEnableBiometric = ::enableBiometric, onAbout = { about = true }, onLogout = { confirmLogout = true })
+    else if (paymentFor != null) PaymentForm(api, paymentFor!!.first, paymentFor!!.second, onClose = { paymentFor = null }, onSaved = { id, paymentDate, dueError ->
         val paidInvoice = paymentFor!!.first
         paymentFor = null
         scope.launch {
@@ -637,10 +668,17 @@ private fun WorkspaceScreen(
                 runCatching { SyncService.refreshClientInvoices(api, cache, paidInvoice.optString("socid"), id) }
                     .onFailure { failed += "invoice" }
                 runCatching { SyncService.syncInvoicePayments(api, cache, id) }.onFailure { failed += "payments" }
+                runCatching { SyncService.refreshPaymentMonth(api, cache, paymentMonthAt(paymentDate)) }
+                    .onFailure { failed += "payment month" }
             }
             refresh++
-            snackbar.showSnackbar(if (failed.isEmpty()) "Payment recorded."
-            else "Payment received, but the latest ${failed.joinToString(" and ")} could not be loaded. Sync again to refresh.")
+            val message = buildString {
+                append("Payment recorded.")
+                if (dueError != null) append(" Invoice due date could not be updated: $dueError. Do not resubmit the payment; update the invoice due date separately.")
+                if (failed.isNotEmpty()) append(" The latest ${failed.joinToString(" and ")} could not be loaded. Sync again to refresh.")
+            }
+            snackbar.showSnackbar(message, duration = if (dueError != null) SnackbarDuration.Indefinite else SnackbarDuration.Short,
+                actionLabel = if (dueError != null) "Dismiss" else null)
         }
     }) else if (creatingQuotation) QuotationForm(api, cache, onClose = { creatingQuotation = false }, onDone = { created ->
         creatingQuotation = false
@@ -682,25 +720,40 @@ private fun WorkspaceScreen(
         gesturesEnabled = detail == null,
         drawerContent = {
             ModalDrawerSheet(drawerContainerColor = MaterialTheme.colorScheme.surface) {
-                Row(Modifier.padding(start = 20.dp, top = 20.dp, end = 16.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    BrandMark(40)
-                    Spacer(Modifier.width(12.dp))
-                    Text("Dolirest", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
-                }
-                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                Spacer(Modifier.height(8.dp))
-                tabs.forEach { tab ->
+                Column(Modifier.fillMaxHeight()) {
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                        Image(
+                            painterResource(R.drawable.logo_full),
+                            contentDescription = "Dolirest logo",
+                            modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 20.dp).height(110.dp),
+                        )
+
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                        Text("Dolirest", Modifier.padding(horizontal = 16.dp, vertical = 12.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                        Spacer(Modifier.height(8.dp))
+                        tabs.forEach { tab ->
+                            NavigationDrawerItem(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                selected = selected == tab,
+                                onClick = { select(tab); scope.launch { drawerState.close() } },
+                                icon = { Icon(if (selected == tab) tab.selectedIcon else tab.icon, contentDescription = null) },
+                                label = { Text(tab.label, fontWeight = if (selected == tab) FontWeight.Bold else FontWeight.Medium) },
+                                colors = NavigationDrawerItemDefaults.colors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    selectedTextColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                ),
+                            )
+                        }
+                    }
+                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     NavigationDrawerItem(
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        selected = selected == tab,
-                        onClick = { select(tab); scope.launch { drawerState.close() } },
-                        icon = { Icon(if (selected == tab) tab.selectedIcon else tab.icon, contentDescription = null) },
-                        label = { Text(tab.label, fontWeight = if (selected == tab) FontWeight.Bold else FontWeight.Medium) },
-                        colors = NavigationDrawerItemDefaults.colors(
-                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            selectedTextColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        ),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        selected = false,
+                        onClick = { scope.launch { drawerState.close(); showSettings = true } },
+                        icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
+                        label = { Text("Settings", fontWeight = FontWeight.Medium) },
                     )
                 }
             }
@@ -733,16 +786,16 @@ internal fun SectionHeading(title: String, subtitle: String, action: String? = n
 @Composable
 private fun MetricCard(label: String, value: String, icon: ImageVector, accent: Color, modifier: Modifier = Modifier) {
     Card(modifier, shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(48.dp).background(accent.copy(alpha = 0.11f), RoundedCornerShape(15.dp)), contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = null, tint = accent)
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(40.dp).background(accent.copy(alpha = 0.11f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = accent)
             }
-            Spacer(Modifier.width(14.dp))
-            Column {
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
                 Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(2.dp))
-                Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
+                Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
             }
         }
     }
@@ -782,15 +835,15 @@ internal fun StatusBadge(label: String, status: String) {
 }
 
 @Composable
-private fun WelcomeBanner(identity: DashboardIdentity?, syncing: Boolean, onRefresh: () -> Unit) {
+private fun WelcomeBanner(identity: DashboardIdentity?, syncing: Boolean, onRefresh: () -> Unit, lastSynced: Long? = null) {
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
         .background(Brush.linearGradient(listOf(Color(0xFF164372), Color(0xFF4990D7))))) {
-        Box(Modifier.align(Alignment.TopEnd).offset(x = 44.dp, y = (-64).dp).size(190.dp)
+        Box(Modifier.align(Alignment.TopEnd).offset(x = 44.dp, y = (-64).dp).size(140.dp)
             .border(28.dp, Color.White.copy(alpha = 0.08f), CircleShape))
-        Column(Modifier.padding(22.dp)) {
+        Column(Modifier.padding(horizontal = 22.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.WavingHand, contentDescription = null, Modifier.size(17.dp), tint = Color(0xFFE2A85C))
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(4.dp))
                 Text(identity?.companyName?.uppercase() ?: "YOUR WORKSPACE", Modifier.weight(1f), maxLines = 1,
                     overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall,
                     color = Color.White.copy(alpha = 0.78f), letterSpacing = 1.1.sp, fontWeight = FontWeight.Bold)
@@ -799,22 +852,25 @@ private fun WelcomeBanner(identity: DashboardIdentity?, syncing: Boolean, onRefr
                     Icon(Icons.Rounded.Refresh, contentDescription = "Refresh workspace")
                 }
             }
-            Spacer(Modifier.height(6.dp))
+            //Spacer(Modifier.height(6.dp))
             Text(identity?.userName?.let { "Welcome, $it." } ?: "Welcome to Dolirest.",
                 style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.ExtraBold)
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(6.dp))
             Row(Modifier.background(Color.White.copy(alpha = 0.12f), RoundedCornerShape(30.dp))
                 .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(30.dp))
                 .padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.CloudDone, contentDescription = null, Modifier.size(16.dp), tint = Color.White)
                 Spacer(Modifier.width(7.dp))
-                Text("Offline-ready workspace", style = MaterialTheme.typography.labelMedium, color = Color.White, fontWeight = FontWeight.SemiBold)
+                  Text(
+                    lastSynced?.let { "Last synced " + java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(it)) }
+                        ?: "Not synced yet",
+                    style = MaterialTheme.typography.labelMedium, color = Color.White, fontWeight = FontWeight.SemiBold,
+                )
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Dashboard(
     cache: OfflineCache, refresh: Int, lastSynced: Long?, syncing: Boolean,
@@ -838,13 +894,7 @@ private fun Dashboard(
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth >= 520.dp
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 22.dp, top = 14.dp, end = 22.dp, bottom = 30.dp)) {
-                WelcomeBanner(identity, syncing, onRefresh)
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    lastSynced?.let { "Last synced " + java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(it)) }
-                        ?: "Not synced yet",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                WelcomeBanner(identity, syncing, onRefresh, lastSynced)
                 Spacer(Modifier.height(24.dp))
                 val metrics: List<@Composable (Modifier) -> Unit> = listOf(
                     { m -> MetricCard("Open invoices", "$open", Icons.Rounded.PendingActions, MaterialTheme.colorScheme.primary, m) },
@@ -859,7 +909,7 @@ private fun Dashboard(
                 Spacer(Modifier.height(12.dp))
                 val shortcuts: List<@Composable (Modifier) -> Unit> = listOf(
                     { m -> QuickAction(Icons.Rounded.Groups, "Clients", "Customers and suppliers", m) { onSelect(clientsTab) } },
-                    { m -> QuickAction(Icons.Rounded.ReceiptLong, "Invoices", "Review your invoices", m) { onSelect(invoicesTab) } },
+                    { m -> QuickAction(Icons.AutoMirrored.Rounded.ReceiptLong, "Invoices", "Review your invoices", m) { onSelect(invoicesTab) } },
                 )
                 if (wide) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { shortcuts.forEach { it(Modifier.weight(1f)) } }
                 else Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { shortcuts.forEach { it(Modifier.fillMaxWidth()) } }
@@ -869,7 +919,7 @@ private fun Dashboard(
                 when {
                     invoices == null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     list.isEmpty() -> Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Outlined.ReceiptLong, contentDescription = null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(8.dp))
                         Text("No saved invoices yet", fontWeight = FontWeight.Bold)
                         Text("Your invoices will appear here after syncing.", color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
@@ -884,7 +934,7 @@ private fun Dashboard(
                                     leadingContent = {
                                         Box(Modifier.size(42.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(13.dp)),
                                             contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Rounded.ReceiptLong, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                                            Icon(Icons.AutoMirrored.Rounded.ReceiptLong, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                                         }
                                     },
                                     headlineContent = { Text(invoice.value("ref").ifBlank { "Invoice" }, fontWeight = FontWeight.Bold) },

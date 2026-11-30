@@ -1,0 +1,186 @@
+package za.co.smbi.dolirest
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun InvoiceList(cache: OfflineCache, api: DolibarrApi, showProduct: Boolean, refresh: Int, syncing: Boolean,
+    onRefresh: () -> Unit, onAdd: () -> Unit, onMessage: (String) -> Unit, onOpen: (JSONObject) -> Unit) {
+    var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var search by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf(InvoiceFilter.Open) }
+    var dueDate by rememberSaveable { mutableStateOf<Long?>(null) }
+    var showDuePicker by remember { mutableStateOf(false) }
+    var lineErrorReported by remember(refresh) { mutableStateOf(false) }
+    LaunchedEffect(cache, refresh) {
+        rows = withContext(Dispatchers.IO) {
+            withCustomerNames(cache.readRows("invoices") ?: emptyList(), cache.readRows("thirdparties") ?: emptyList())
+        }
+        loading = false
+    }
+    val visible = remember(rows, search, filter, dueDate) { filterInvoices(rows, search, filter, dueDate) }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 700.dp
+        Column(Modifier.fillMaxSize()) {
+            val searchField: @Composable (Modifier) -> Unit = { m ->
+                OutlinedTextField(search, { search = applyCase(it) }, m, singleLine = true,
+                    placeholder = { Text("Search invoice or customer") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (search.isNotEmpty()) IconButton(onClick = { search = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search))
+            }
+            val selector: @Composable (Modifier) -> Unit = { m ->
+                SingleChoiceSegmentedButtonRow(m) {
+                    InvoiceFilter.entries.forEachIndexed { index, option ->
+                        SegmentedButton(
+                            selected = filter == option, onClick = { filter = option },
+                            shape = SegmentedButtonDefaults.itemShape(index, InvoiceFilter.entries.size),
+                        ) { Text(option.label, maxLines = 1) }
+                    }
+                }
+            }
+            if (wide) Row(Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                searchField(Modifier.weight(1f)); selector(Modifier.width(380.dp))
+            } else Column(Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                searchField(Modifier.fillMaxWidth()); selector(Modifier.fillMaxWidth())
+            }
+            if (filter == InvoiceFilter.Open) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = { showDuePicker = true }) {
+                        Text(dueDate?.let { "Due: ${formatDate(it)}" } ?: "Filter by due date")
+                    }
+                    if (dueDate != null) {
+                        TextButton(onClick = { dueDate = null }) { Text("Clear") }
+                    }
+                }
+            }
+            PullToRefreshBox(isRefreshing = syncing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
+                when {
+                    loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    visible.isEmpty() -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Outlined.ReceiptLong, contentDescription = null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(8.dp))
+                        Text("No invoices found", fontWeight = FontWeight.Bold)
+                        Text(if (filter == InvoiceFilter.Open && dueDate != null) "Try a different due date or clear the filter."
+                            else "Pull down to sync.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    else -> LazyColumn(contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
+                        items(visible, key = { it.optString("id").ifEmpty { it.hashCode().toString() } }) { row ->
+                            InvoiceCard(row, cache, api, showProduct, refresh, onLineError = {
+                                if (!lineErrorReported) {
+                                    lineErrorReported = true
+                                    onMessage("Could not load some invoice products. Showing saved data.")
+                                }
+                            }) { onOpen(row) }
+                        }
+                    }
+                }
+            }
+        }
+        ExtendedFloatingActionButton(onClick = onAdd, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 16.dp),
+            icon = { Icon(Icons.Rounded.Add, contentDescription = null) }, text = { Text("New invoice") })
+    }
+    if (showDuePicker) {
+        val state = rememberDatePickerState(initialSelectedDateMillis = localToPicker(dueDate ?: startOfToday()))
+        DatePickerDialog(
+            onDismissRequest = { showDuePicker = false },
+            confirmButton = { TextButton(onClick = {
+                state.selectedDateMillis?.let { dueDate = pickerToLocal(it) }
+                showDuePicker = false
+            }) { Text("OK") } },
+            dismissButton = { TextButton(onClick = { showDuePicker = false }) { Text("Cancel") } },
+        ) { DatePicker(state) }
+    }
+}
+
+@Composable
+private fun InvoiceCard(row: JSONObject, cache: OfflineCache, api: DolibarrApi, showProduct: Boolean,
+    refresh: Int, onLineError: () -> Unit, onClick: () -> Unit) {
+    val due = formattedInvoiceDueDate(row)
+    val address = invoiceClientAddress(row)
+    val id = row.optString("id")
+    val showOpenProduct = showProduct && invoiceStatus(row) == "1"
+    var lines by remember(id, showOpenProduct, refresh) { mutableStateOf<List<JSONObject>?>(null) }
+    LaunchedEffect(cache, api, id, showOpenProduct, refresh) {
+        if (!showOpenProduct || id.toLongOrNull()?.let { it > 0 } != true) return@LaunchedEffect
+        try {
+            lines = withContext(Dispatchers.IO) {
+                cache.readInvoiceLines(id) ?: SyncService.refreshInvoiceLines(api, cache, id)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("DolirestHttp", "Could not load lines for invoice $id.", e)
+            onLineError()
+        }
+    }
+    Card(Modifier.fillMaxWidth().clickable(onClick = onClick), shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(34.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.ReceiptLong, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+            }
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(invoiceListTitle(row, lines, showProduct), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(5.dp))
+                Text(row.optString("thirdparty_name").ifBlank { "Client ${row.optString("socid")}" }, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (address.isNotEmpty()) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(address, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            Spacer(Modifier.width(16.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                Text(invoiceRemaining(row), maxLines = 1, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                if (due.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(due, maxLines = 1, textAlign = TextAlign.End, style = MaterialTheme.typography.bodySmall)
+                }
+                Spacer(Modifier.height(4.dp))
+                StatusBadge(invoiceBadgeLabel(row), invoiceBadgeStatus(row))
+            }
+        }
+    }
+}
