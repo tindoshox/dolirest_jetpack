@@ -18,7 +18,7 @@ android {
 
     defaultConfig {
         applicationId = "za.co.smbi.dolirest"
-        minSdk = 33
+        minSdk = 29
         targetSdk = 37
         versionCode = 2
         versionName = "2.0"
