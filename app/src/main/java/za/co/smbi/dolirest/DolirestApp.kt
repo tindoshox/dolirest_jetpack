@@ -671,6 +671,7 @@ private fun WorkspaceScreen(
                         )
                         else if (detail != null && selected.endpoint == "invoices") InvoiceDetails(
                             detail!!, cache, api, refresh,
+                            showReturnCreditButton = settings.showReturnCreditButton,
                             onChanged = { refresh++ },
                             onDeleted = { detail = null; refresh++ },
                             onMessage = { m -> scope.launch { snackbar.showSnackbar(m) } },
@@ -776,6 +777,7 @@ private fun WorkspaceScreen(
         onLogout = { confirmLogout = true })
     else if (paymentFor != null) PaymentForm(
         api,
+        cache,
         paymentFor!!.first,
         paymentFor!!.second,
         onClose = { paymentFor = null },

@@ -2,6 +2,8 @@ package za.co.smbi.dolirest.clients
 
 import org.json.JSONObject
 import kotlin.math.ceil
+import java.text.Normalizer
+import java.util.Locale
 
 private fun JSONObject.str(vararg keys: String): String =
     keys.firstNotNullOfOrNull { key ->
@@ -29,6 +31,66 @@ fun validateClientName(name: String): String? = if (name.isBlank()) "Client name
 
 fun validateClientEmail(email: String): String? =
     if (email.isBlank() || Regex("^[^@]+@[^@]+\\.[^@]+$").matches(email.trim())) null else "Enter a valid email address."
+
+data class ClientDuplicate(val client: JSONObject, val reasons: List<String>)
+
+private fun normalizedClientName(name: String): String =
+    Normalizer.normalize(name.lowercase(Locale.ROOT), Normalizer.Form.NFD)
+        .filter(Char::isLetterOrDigit)
+
+private fun clientNameEditDistance(left: String, right: String): Int {
+    var previous = IntArray(right.length + 1) { it }
+    for (i in left.indices) {
+        val current = IntArray(right.length + 1)
+        current[0] = i + 1
+        for (j in right.indices) {
+            val cost = if (left[i] == right[j]) 0 else 1
+            current[j + 1] = minOf(current[j] + 1, previous[j + 1] + 1, previous[j] + cost)
+        }
+        previous = current
+    }
+    return previous.last()
+}
+
+private fun similarClientName(left: String, right: String): Boolean {
+    val a = normalizedClientName(left)
+    val b = normalizedClientName(right)
+    if (a.isEmpty() || b.isEmpty() || a == b) return false
+    val longest = maxOf(a.length, b.length)
+    if (longest < 8) return false
+    val maxDistance = if (longest >= 16) 2 else 1
+    if (kotlin.math.abs(a.length - b.length) > maxDistance) return false
+    val distance = clientNameEditDistance(a, b)
+    return distance <= maxDistance && 1.0 - distance.toDouble() / longest >= 0.88
+}
+
+private fun normalizedPhone(value: String): String = value.filter(Char::isDigit)
+
+fun possibleClientDuplicates(rows: List<JSONObject>, draft: ClientDraft): List<ClientDuplicate> {
+    val name = draft.name.trim()
+    val normalizedName = normalizedClientName(name)
+    val email = draft.email.trim().lowercase(Locale.ROOT)
+    val phones = setOf(draft.phone, draft.mobile).map(::normalizedPhone)
+        .filter { it.length >= 7 }.toSet()
+    return rows.mapNotNull { client ->
+        val existingName = client.str("name", "nom")
+        val existingNormalizedName = normalizedClientName(existingName)
+        val exactName = normalizedName.isNotEmpty() && normalizedName == existingNormalizedName
+        val similarName = !exactName && similarClientName(name, existingName)
+        val existingEmail = client.str("email").lowercase(Locale.ROOT)
+        val sameEmail = email.isNotEmpty() && email == existingEmail
+        val existingPhones = listOf("phone", "tel", "phone_mobile", "mobile", "mobile_phone")
+            .map { normalizedPhone(client.str(it)) }.filter { it.length >= 7 }.toSet()
+        val samePhone = phones.any { it in existingPhones }
+        val reasons = buildList {
+            if (exactName) add("The client name matches an existing record.")
+            else if (similarName) add("The client name is very similar to an existing record.")
+            if (sameEmail) add("The email address matches an existing record.")
+            if (samePhone) add("A phone number matches an existing record.")
+        }
+        reasons.takeIf { it.isNotEmpty() }?.let { ClientDuplicate(client, it) }
+    }.sortedByDescending { it.reasons.size }
+}
 
 fun clientPayload(draft: ClientDraft): JSONObject = JSONObject().apply {
     put("name", draft.name.trim())

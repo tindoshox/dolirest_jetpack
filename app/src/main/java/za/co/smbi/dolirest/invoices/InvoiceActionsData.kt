@@ -1,6 +1,7 @@
 package za.co.smbi.dolirest.invoices
 
 import org.json.JSONObject
+import kotlinx.coroutines.CancellationException
 import za.co.smbi.dolirest.workspace.ApiException
 import java.util.Base64
 import java.util.Locale
@@ -65,6 +66,99 @@ fun paymentPayload(invoiceId: String, amount: String, paymentDate: String, typeI
         put("chqbank", "")
         put("ref_ext", "")
         put("accepthigherpayment", false)
+    }
+}
+
+enum class CreditReturnStage(val label: String) {
+    Create("create the credit note"),
+    Validate("validate the credit note"),
+    MarkAvailable("mark the credit as available"),
+    FetchDiscount("load the available credit"),
+    ApplyDiscount("apply the credit to the invoice"),
+    SetPaid("mark the invoice as paid"),
+}
+
+class CreditReturnException(
+    val stage: CreditReturnStage,
+    val creditNoteId: String?,
+    cause: Exception,
+) : Exception(cause.message ?: "The request failed.", cause)
+
+fun creditNotePayload(invoice: JSONObject, firstLine: JSONObject, amount: Double): JSONObject {
+    val invoiceId = invoice.optString("id").trim()
+    val customerId = invoice.optString("socid").trim()
+    if (invoiceId.toLongOrNull()?.let { it > 0 } != true || customerId.toLongOrNull()?.let { it > 0 } != true ||
+        !amount.isFinite() || amount <= 0
+    ) throw ApiException("A valid customer invoice and outstanding balance are required to create a credit note.")
+
+    val line = JSONObject()
+        .put("qty", "1")
+        .put("subprice", amount.toString())
+    listOf("fk_product", "desc", "description", "fk_product_type").forEach { key ->
+        firstLine.opt(key)?.takeUnless { it == JSONObject.NULL }?.let { line.put(key, it) }
+    }
+    val credit = JSONObject()
+        .put("fk_facture_source", invoiceId)
+        .put("socid", customerId)
+        .put("type", "2")
+        .put("lines", org.json.JSONArray().put(line))
+    invoice.opt("ref_customer")?.takeUnless { it == JSONObject.NULL }?.let { credit.put("ref_customer", it) }
+    return credit
+}
+
+/** Performs the same credit-note workflow as the Flutter client and stops on the first failed step. */
+fun performInvoiceReturn(
+    invoice: JSONObject,
+    firstLine: JSONObject,
+    amount: Double,
+    send: (String, String, JSONObject) -> String,
+    get: (String) -> Any,
+    existingCreditNoteId: String? = null,
+    startAt: CreditReturnStage = CreditReturnStage.Create,
+): String {
+    val payload = if (existingCreditNoteId == null) creditNotePayload(invoice, firstLine, amount) else null
+    var stage = if (existingCreditNoteId == null) CreditReturnStage.Create else startAt
+    var creditNoteId = existingCreditNoteId
+    try {
+        if (creditNoteId == null) {
+            creditNoteId = recordIdFromResponse(send("POST", "invoices", requireNotNull(payload)))
+                ?.takeIf { it.toLongOrNull()?.let { id -> id > 0 } == true }
+                ?: throw ApiException("Dolibarr created a credit note but did not return its ID.")
+        }
+        if (stage.ordinal <= CreditReturnStage.Validate.ordinal) {
+            stage = CreditReturnStage.Validate
+            send("POST", "invoices/$creditNoteId/validate", JSONObject().put("idwarehouse", 1).put("notrigger", 0))
+        }
+        if (stage.ordinal <= CreditReturnStage.MarkAvailable.ordinal) {
+            stage = CreditReturnStage.MarkAvailable
+            send("POST", "invoices/$creditNoteId/markAsCreditAvailable", JSONObject())
+        }
+        var discountId: String? = null
+        if (stage.ordinal <= CreditReturnStage.FetchDiscount.ordinal ||
+            stage == CreditReturnStage.ApplyDiscount
+        ) {
+            stage = CreditReturnStage.FetchDiscount
+            val discount = get("invoices/$creditNoteId/discount") as? JSONObject
+                ?: throw ApiException("Dolibarr returned an unexpected available credit.")
+            discountId = discount.opt("id")?.toString()?.trim()
+                ?.takeIf { it.toLongOrNull()?.let { id -> id > 0 } == true }
+                ?: throw ApiException("Dolibarr returned available credit without a valid ID.")
+        }
+        if (stage.ordinal <= CreditReturnStage.ApplyDiscount.ordinal) {
+            stage = CreditReturnStage.ApplyDiscount
+            send("POST", "invoices/${invoice.optString("id")}/usecreditnote/${requireNotNull(discountId)}", JSONObject())
+        }
+        if (stage.ordinal <= CreditReturnStage.SetPaid.ordinal) {
+            stage = CreditReturnStage.SetPaid
+            send("POST", "invoices/${invoice.optString("id")}/settopaid", JSONObject())
+        }
+        return creditNoteId
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: CreditReturnException) {
+        throw e
+    } catch (e: Exception) {
+        throw CreditReturnException(stage, creditNoteId, e)
     }
 }
 

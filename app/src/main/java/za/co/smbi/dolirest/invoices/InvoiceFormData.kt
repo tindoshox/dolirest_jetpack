@@ -2,9 +2,11 @@ package za.co.smbi.dolirest.invoices
 
 import org.json.JSONArray
 import org.json.JSONObject
+import za.co.smbi.dolirest.dashboard.toMillis
 import za.co.smbi.dolirest.workspace.ApiException
 import za.co.smbi.dolirest.clients.isCustomer
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.time.ZoneId
 
 internal fun isFutureDate(millis: Long, now: Long = System.currentTimeMillis()): Boolean {
@@ -104,6 +106,86 @@ fun invoiceDraftPayload(customerId: String, invoiceMillis: Long, dueMillis: Long
         put("ref_customer", reference.trim())
         put("lines", JSONArray(lines.map { it }))
     }
+}
+
+data class InvoiceDuplicate(
+    val invoice: JSONObject,
+    val reasons: List<String>,
+    val lines: List<JSONObject>,
+)
+
+fun invoiceDuplicateDateMillis(invoice: JSONObject): Long? =
+    toMillis(invoice.opt("date") ?: invoice.opt("date_creation") ?: invoice.opt("datec"))
+
+private fun invoiceCreatedMillis(invoice: JSONObject): Long? =
+    toMillis(invoice.opt("date_creation") ?: invoice.opt("datec") ?: invoice.opt("date"))
+
+fun invoicesForDuplicateCheck(
+    invoices: List<JSONObject>,
+    customerId: String,
+    createdAtMillis: Long,
+): List<JSONObject> {
+    val zone = ZoneId.systemDefault()
+    val target = Instant.ofEpochMilli(createdAtMillis).atZone(zone).toLocalDate()
+    return invoices.filter { invoice ->
+        if (invoice.v("socid") != customerId) return@filter false
+        val existing = invoiceCreatedMillis(invoice)?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+            ?: return@filter false
+        ChronoUnit.DAYS.between(existing, target).let { kotlin.math.abs(it) } < 7
+    }
+}
+
+private fun normalizedInvoiceNumber(value: String): String =
+    value.toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString() ?: value.trim()
+
+private fun invoiceLineIdentity(line: JSONObject): String {
+    val productId = line.optString("fk_product", line.optString("product_id")).trim()
+    return listOf(
+    productId,
+    line.optString("desc", line.optString("description", line.optString("label"))).trim(),
+    normalizedInvoiceNumber(line.optString("qty", line.optString("quantity"))),
+    normalizedInvoiceNumber(line.optString("subprice", line.optString("price"))),
+    normalizedInvoiceNumber(line.optString("tva_tx", line.optString("tax"))),
+    if (productId.isEmpty()) line.optString("product_type", line.optString("type")).trim() else "",
+    normalizedInvoiceNumber(line.optString("remise_percent", line.optString("discount_percent")).ifEmpty { "0" }),
+    ).joinToString("\u0000")
+}
+
+private fun identicalInvoiceLines(existing: List<JSONObject>, proposed: List<JSONObject>): Boolean =
+    existing.isNotEmpty() && existing.size == proposed.size &&
+        existing.map(::invoiceLineIdentity).sorted() == proposed.map(::invoiceLineIdentity).sorted()
+
+fun findInvoiceDuplicates(
+    candidates: List<JSONObject>,
+    customerId: String,
+    createdAtMillis: Long,
+    proposedLines: List<JSONObject>,
+    existingLines: Map<String, List<JSONObject>>,
+    customerReference: String = "",
+): List<InvoiceDuplicate> {
+    val zone = ZoneId.systemDefault()
+    val target = Instant.ofEpochMilli(createdAtMillis).atZone(zone).toLocalDate()
+    return candidates.mapNotNull { invoice ->
+        if (invoice.v("socid") != customerId) return@mapNotNull null
+        val date = invoiceCreatedMillis(invoice)?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+        val daysApart = date?.let { kotlin.math.abs(ChronoUnit.DAYS.between(it, target)) }
+        val sameDay = daysApart == 0L
+        val lines = existingLines[invoice.v("id")].orEmpty()
+        val identical = daysApart != null && daysApart < 7 && identicalInvoiceLines(lines, proposedLines)
+        val matchingReferences = if (customerReference.isBlank()) emptyList() else listOf(
+            "customer" to invoice.v("ref_customer", "ref_client"),
+            "supplier" to invoice.v("ref_supplier", "ref_fournisseur"),
+        ).filter { (_, value) -> value.equals(customerReference.trim(), ignoreCase = true) }
+        if (!sameDay && !identical && matchingReferences.isEmpty()) return@mapNotNull null
+        val reasons = buildList {
+            if (sameDay) add("This customer already had an invoice created today.")
+            if (identical) add("Identical invoice lines were found within 7 days.")
+            matchingReferences.forEach { (kind, _) ->
+                add("This customer reference is already used as an existing $kind reference.")
+            }
+        }
+        InvoiceDuplicate(invoice, reasons, lines)
+    }.sortedByDescending { invoiceCreatedMillis(it.invoice) ?: Long.MIN_VALUE }
 }
 
 /** The single default warehouse shared by all chosen products, or null when there isn't exactly one. */

@@ -25,6 +25,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import za.co.smbi.dolirest.workspace.ApiException
 import za.co.smbi.dolirest.workspace.DolibarrApi
+import za.co.smbi.dolirest.workspace.OfflineCache
+import za.co.smbi.dolirest.workspace.SyncService
 import za.co.smbi.dolirest.clients.FormField
 import za.co.smbi.dolirest.clients.SuggestField
 import za.co.smbi.dolirest.errorText
@@ -42,6 +44,13 @@ import za.co.smbi.dolirest.invoices.pickerToLocal
 import za.co.smbi.dolirest.invoices.startOfToday
 import za.co.smbi.dolirest.invoices.validateAmount
 import za.co.smbi.dolirest.invoices.validatePaymentNumber
+import za.co.smbi.dolirest.payments.PaymentDuplicate
+import za.co.smbi.dolirest.payments.paymentAmount
+import za.co.smbi.dolirest.payments.paymentCustomer
+import za.co.smbi.dolirest.payments.paymentDate
+import za.co.smbi.dolirest.payments.paymentNumber
+import za.co.smbi.dolirest.payments.possiblePaymentDuplicates
+import za.co.smbi.dolirest.payments.withPaymentRelations
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -55,10 +64,20 @@ private fun rowsOf(data: Any): List<JSONObject> = when (data) {
     else -> emptyList()
 }
 
+private data class PendingPayment(
+    val payload: JSONObject,
+    val paymentDateMillis: Long,
+    val dueDateMillis: Long,
+    val paymentTypeId: String,
+    val accountId: String,
+    val saveDefaults: Boolean,
+    val duplicates: List<PaymentDuplicate> = emptyList(),
+)
+
 /** Records a payment against [invoice], reporting any subsequent due-date update failure separately. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PaymentForm(api: DolibarrApi, invoice: JSONObject, outstanding: Double, onClose: () -> Unit,
+fun PaymentForm(api: DolibarrApi, cache: OfflineCache, invoice: JSONObject, outstanding: Double, onClose: () -> Unit,
                 onSaved: (String, Long, String?) -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("payment_defaults", Context.MODE_PRIVATE) }
@@ -81,6 +100,7 @@ fun PaymentForm(api: DolibarrApi, invoice: JSONObject, outstanding: Double, onCl
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmDiscard by remember { mutableStateOf(false) }
+    var duplicateConfirmation by remember { mutableStateOf<PendingPayment?>(null) }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
@@ -110,6 +130,34 @@ fun PaymentForm(api: DolibarrApi, invoice: JSONObject, outstanding: Double, onCl
     }
     BackHandler { close() }
 
+    fun recordPayment(pending: PendingPayment) {
+        saving = true
+        error = null
+        scope.launch {
+            try {
+                val dueError = withContext(Dispatchers.IO) {
+                    if (pending.saveDefaults) prefs.edit {
+                        putString("type", pending.paymentTypeId)
+                        putString("account", pending.accountId)
+                    }
+                    capturePaymentAndUpdateDueDate(
+                        invoice.optString("id"),
+                        pending.payload,
+                        pending.dueDateMillis,
+                        api::send
+                    )
+                }
+                if (dueError != null) Log.w("DolirestHttp", "Payment recorded, but invoice due date update failed.", dueError)
+                onSaved(invoice.optString("id"), pending.paymentDateMillis, dueError?.let { errorText(it) })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = if (e is IOException) "Could not reach Dolibarr. Check your internet connection and try again." else errorText(e)
+                saving = false
+            }
+        }
+    }
+
     fun save() {
         submitted = true
         if (saving || validateAmount(amount, outstanding) != null || type == null || account == null ||
@@ -124,29 +172,40 @@ fun PaymentForm(api: DolibarrApi, invoice: JSONObject, outstanding: Double, onCl
                 number
             )
         } catch (e: ApiException) { error = e.message; return }
+        val pending = PendingPayment(
+            payload = payload,
+            paymentDateMillis = date!!,
+            dueDateMillis = dueDate!!,
+            paymentTypeId = optionId(type)!!,
+            accountId = optionId(account)!!,
+            saveDefaults = saveDefaults,
+        )
         saving = true
         error = null
         scope.launch {
             try {
-                val dueError = withContext(Dispatchers.IO) {
-                    if (saveDefaults) prefs.edit {putString("type", optionId(type)).putString("account",
-                            optionId(account)
-                    )}
-                    capturePaymentAndUpdateDueDate(
-                        invoice.optString("id"),
-                        payload,
-                        dueDate!!,
-                        api::send
+                val duplicates = withContext(Dispatchers.IO) {
+                    SyncService.refreshPaymentMonth(api, cache, paymentMonthAt(pending.paymentDateMillis))
+                    val payments = cache.readRows("paiements")
+                        ?: throw ApiException("Saved payments are unavailable for duplicate checking.")
+                    val clients = cache.readRows("thirdparties").orEmpty()
+                    val invoices = cache.readRows("invoices").orEmpty()
+                    possiblePaymentDuplicates(
+                        withPaymentRelations(payments, clients, invoices),
+                        invoice.optString("socid"),
+                        pending.paymentDateMillis,
+                        pending.payload.optString("num_payment"),
                     )
                 }
-                if (dueError != null) Log.w("DolirestHttp", "Payment recorded, but invoice due date update failed.", dueError)
-                onSaved(invoice.optString("id"), date!!, dueError?.let { errorText(it) })
+                if (duplicates.isNotEmpty()) {
+                    duplicateConfirmation = pending.copy(duplicates = duplicates)
+                    saving = false
+                } else recordPayment(pending)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = if (e is IOException) "Could not reach Dolibarr. Check your internet connection and try again." else errorText(
-                    e
-                )
+                error = if (e is IOException) "Could not check for duplicate payments while offline. No payment was submitted."
+                    else "Could not check for duplicate payments. No payment was submitted. ${errorText(e)}"
                 saving = false
             }
         }
@@ -298,4 +357,34 @@ fun PaymentForm(api: DolibarrApi, invoice: JSONObject, outstanding: Double, onCl
         confirmButton = { TextButton(onClick = { confirmDiscard = false; onClose() }) { Text("Discard") } },
         dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") } },
     )
+
+    duplicateConfirmation?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { duplicateConfirmation = null },
+            title = { Text("Possible duplicate payment") },
+            text = {
+                Column(
+                    Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("Review the existing payment(s) before proceeding. Receipt numbers may be reused, so confirm this payment is correct.")
+                    pending.duplicates.forEach { duplicate ->
+                        val existing = duplicate.payment
+                        HorizontalDivider()
+                        Text("${paymentCustomer(existing)} · ${paymentDate(existing) ?: "Date unavailable"}",
+                            style = MaterialTheme.typography.titleSmall)
+                        Text("Payment number: ${paymentNumber(existing)} · Amount: ${paymentAmount(existing).ifEmpty { "Unavailable" }}")
+                        existing.optString("invoice_ref").takeIf(String::isNotBlank)?.let { Text("Invoice: $it") }
+                        duplicate.reasons.forEach { Text("Warning: $it", color = MaterialTheme.colorScheme.error) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { duplicateConfirmation = null; recordPayment(pending) }) { Text("Confirm and submit") }
+            },
+            dismissButton = {
+                TextButton(onClick = { duplicateConfirmation = null }) { Text("Cancel") }
+            },
+        )
+    }
 }

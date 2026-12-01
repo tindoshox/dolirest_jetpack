@@ -19,6 +19,7 @@ import za.co.smbi.dolirest.payments.paymentNumber
 import za.co.smbi.dolirest.payments.paymentRangeQuery
 import za.co.smbi.dolirest.payments.paymentType
 import za.co.smbi.dolirest.payments.paymentTypeLabel
+import za.co.smbi.dolirest.payments.possiblePaymentDuplicates
 import za.co.smbi.dolirest.payments.paymentsInMonth
 import za.co.smbi.dolirest.payments.shiftPaymentMonth
 import za.co.smbi.dolirest.payments.totalPaymentAmount
@@ -27,6 +28,27 @@ import za.co.smbi.dolirest.workspace.ApiException
 import java.util.Calendar
 
 class PaymentDataTest {
+    @Test
+    fun possibleDuplicatesIncludeUsedNumberAndSameCustomerDateOrNumber() {
+        val date = Calendar.getInstance().apply { clear(); set(2026, Calendar.NOVEMBER, 29, 12, 0) }.timeInMillis
+        val rows = listOf(
+            JSONObject("""{"id":"1","socid":"7","num_payment":"1234","datep":${date / 1000},"amount":"10"}"""),
+            JSONObject("""{"id":"2","socid":"7","num_payment":"5678","datep":${date / 1000},"amount":"20"}"""),
+            JSONObject("""{"id":"3","socid":"8","num_payment":"9999","datep":${date / 1000},"amount":"30"}"""),
+            JSONObject("""{"id":"4","socid":"8","num_payment":"1234","datep":${date / 1000 - 86400},"amount":"40"}"""),
+            JSONObject("""{"id":"5","socid":"7","num_payment":"1234","datep":${date / 1000 - 86400},"amount":"50"}"""),
+            JSONObject("""{"id":"6","socid":"7","num_payment":"8765","datep":${date / 1000 - 86400},"amount":"60"}"""),
+        )
+
+        val matches = possiblePaymentDuplicates(rows, "7", date, "1234").associateBy { it.payment.getString("id") }
+        assertEquals(setOf("1", "2", "4", "5"), matches.keys)
+        assertEquals(3, matches["1"]!!.reasons.size)
+        assertTrue(matches["2"]!!.reasons.single().contains("on this date"))
+        assertEquals("This payment number has already been used.", matches["4"]!!.reasons.single())
+        assertEquals(2, matches["5"]!!.reasons.size)
+        assertTrue(matches["5"]!!.reasons.any { it.contains("customer already has a payment with this number") })
+    }
+
     @Test
     fun paymentRangeUsesCalendarMonthsAndEncodedDateFilters() {
         val january = PaymentMonth(2027, 0)

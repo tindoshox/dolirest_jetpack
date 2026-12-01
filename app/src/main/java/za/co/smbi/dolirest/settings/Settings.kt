@@ -18,6 +18,8 @@ class AppSettings(context: Context) {
         private set
     var showInvoiceProduct by mutableStateOf(prefs.getBoolean("show_invoice_product", false))
         private set
+    var showReturnCreditButton by mutableStateOf(prefs.getBoolean("show_return_credit_button", false))
+        private set
 
     var showStateFilter by mutableStateOf(prefs.getBoolean("show_state_filter", false))
         private set
@@ -51,6 +53,11 @@ class AppSettings(context: Context) {
         }
     }
 
+    fun updateShowReturnCreditButton(value: Boolean) {
+        showReturnCreditButton = value
+        prefs.edit { putBoolean("show_return_credit_button", value) }
+    }
+
     fun updateShowStateFilter(value: Boolean){
         showStateFilter = value
         prefs.edit {
@@ -68,6 +75,7 @@ class AppSettings(context: Context) {
         uppercase = false
         biometric = false
         showInvoiceProduct = false
+        showReturnCreditButton = false
         UppercaseSetting.enabled = false
     }
 }

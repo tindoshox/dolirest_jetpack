@@ -36,8 +36,8 @@ fun AboutScreen(onClose: () -> Unit) {
             Text("Dolirest", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(12.dp))
             Text(
-                "A client for Dolibarr ERP/CRM. Dolirest helps you work with customers, invoices, payments, and reports, " +
-                    "including access to cached data while offline.",
+                "Dolirest ${BuildConfig.VERSION_NAME} is a major native Android rewrite and client for Dolibarr ERP/CRM. Work with customers, " +
+                    "invoices, payments, and reports, including access to cached data while offline.",
                 Modifier.fillMaxWidth(), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge,
             )
             Spacer(Modifier.height(28.dp))

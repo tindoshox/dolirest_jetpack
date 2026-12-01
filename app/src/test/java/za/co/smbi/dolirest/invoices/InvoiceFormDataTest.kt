@@ -12,6 +12,8 @@ import za.co.smbi.dolirest.invoices.eligibleCustomers
 import za.co.smbi.dolirest.invoices.eligibleProducts
 import za.co.smbi.dolirest.invoices.estimatedTotal
 import za.co.smbi.dolirest.invoices.invoiceDraftPayload
+import za.co.smbi.dolirest.invoices.findInvoiceDuplicates
+import za.co.smbi.dolirest.invoices.invoicesForDuplicateCheck
 import za.co.smbi.dolirest.invoices.invoiceLinePayload
 import za.co.smbi.dolirest.invoices.isFutureDate
 import za.co.smbi.dolirest.invoices.lineErrors
@@ -25,6 +27,57 @@ import java.util.Calendar
 import java.util.TimeZone
 
 class InvoiceFormDataTest {
+    @Test
+    fun possibleInvoiceDuplicatesMatchSameDayOrIdenticalLinesWithinSevenDays() {
+        fun day(day: Int) = Calendar.getInstance().apply {
+            clear(); set(2026, Calendar.NOVEMBER, day, 12, 0)
+        }.timeInMillis
+        val targetDate = day(29)
+        val sameDay = JSONObject("""{"id":"1","ref":"INV-1","socid":"7","date":${targetDate / 1000},"date_creation":${targetDate / 1000},"total_ttc":"20"}""")
+        val identicalSixDaysEarlier = JSONObject("""{"id":"2","ref":"INV-2","socid":"7","date":${day(15) / 1000},"date_creation":${day(23) / 1000},"total_ttc":"20"}""")
+        val identicalSevenDaysEarlier = JSONObject("""{"id":"3","ref":"INV-3","socid":"7","date":${day(22) / 1000},"date_creation":${day(22) / 1000},"total_ttc":"20"}""")
+        val anotherCustomer = JSONObject("""{"id":"4","ref":"INV-4","socid":"8","date":${targetDate / 1000},"date_creation":${targetDate / 1000}}""")
+        val proposed = JSONObject("""{"fk_product":4,"desc":"Pipe","qty":2,"subprice":12.5,"tva_tx":15,"product_type":0}""")
+        val existing = JSONObject("""{"product_id":4,"description":"Pipe","quantity":"2.00","price":"12.5000","tax":"15.000","type":"0"}""")
+        val candidates = invoicesForDuplicateCheck(
+            listOf(sameDay, identicalSixDaysEarlier, identicalSevenDaysEarlier, anotherCustomer),
+            "7", targetDate,
+        )
+
+        val duplicates = findInvoiceDuplicates(
+            candidates, "7", targetDate, listOf(proposed),
+            mapOf("1" to listOf(JSONObject("""{"desc":"Different","qty":1,"subprice":20,"tva_tx":0}""")),
+                "2" to listOf(existing), "3" to listOf(existing)),
+        ).associateBy { it.invoice.getString("id") }
+
+        assertEquals(setOf("1", "2"), duplicates.keys)
+        assertEquals(1, duplicates["1"]!!.reasons.size)
+        assertEquals(1, duplicates["2"]!!.reasons.size)
+        assertTrue(duplicates["2"]!!.reasons.single().contains("Identical"))
+        assertEquals(listOf(sameDay, identicalSixDaysEarlier), candidates)
+    }
+
+    @Test
+    fun duplicateCustomerReferenceMatchesExistingCustomerOrSupplierReferenceAcrossHistory() {
+        fun day(day: Int) = Calendar.getInstance().apply {
+            clear(); set(2026, Calendar.NOVEMBER, day, 12, 0)
+        }.timeInMillis
+        val oldCustomerReference = JSONObject("""{"id":"1","ref":"INV-1","socid":"7","ref_customer":"PO-123","date_creation":${day(1) / 1000}}""")
+        val oldSupplierReference = JSONObject("""{"id":"2","ref":"INV-2","socid":"7","ref_supplier":"PO-123","date_creation":${day(1) / 1000}}""")
+        val anotherCustomer = JSONObject("""{"id":"3","ref":"INV-3","socid":"8","ref_customer":"PO-123","date_creation":${day(1) / 1000}}""")
+        val createdAt = day(29)
+
+        val duplicates = findInvoiceDuplicates(
+            listOf(oldCustomerReference, oldSupplierReference, anotherCustomer),
+            "7", createdAt, listOf(JSONObject("""{"desc":"New","qty":1,"subprice":1,"tva_tx":0}""")),
+            emptyMap(), " po-123 ",
+        )
+
+        assertEquals(listOf(oldCustomerReference, oldSupplierReference), duplicates.map { it.invoice })
+        assertTrue(duplicates[0].reasons.single().contains("customer reference"))
+        assertTrue(duplicates[1].reasons.single().contains("supplier reference"))
+    }
+
     @OptIn(ExperimentalMaterial3Api::class)
     @Test
     fun invoiceAndPaymentPickerRejectFutureDaysAndYears() {

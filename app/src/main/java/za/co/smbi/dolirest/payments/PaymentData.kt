@@ -5,6 +5,10 @@ import org.json.JSONArray
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.CancellationException
 import za.co.smbi.dolirest.workspace.ApiException
 import za.co.smbi.dolirest.dashboard.toMillis
@@ -130,6 +134,35 @@ internal fun paymentTypeLabel(row: JSONObject, types: List<JSONObject>): String?
 }
 
 fun paymentNumber(row: JSONObject): String = row.txt("num_payment", "num_paiement", "num").ifEmpty { "_" }
+
+data class PaymentDuplicate(val payment: JSONObject, val reasons: List<String>)
+
+fun possiblePaymentDuplicates(
+    payments: List<JSONObject>,
+    customerId: String,
+    paymentDateMillis: Long,
+    number: String,
+): List<PaymentDuplicate> {
+    val zone = ZoneId.systemDefault()
+    val targetDate = Instant.ofEpochMilli(paymentDateMillis).atZone(zone).toLocalDate()
+    val targetNumber = number.trim()
+    return payments.mapNotNull { payment ->
+        val reasons = mutableListOf<String>()
+        val existingNumber = paymentNumber(payment)
+        if (existingNumber != "_" && existingNumber == targetNumber) {
+            reasons += "This payment number has already been used."
+        }
+        val sameCustomer = customerId.isNotBlank() && payment.txt("socid") == customerId
+        val existingDate = paymentMillis(payment)?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+        if (sameCustomer && existingDate == targetDate) {
+            reasons += "This customer already has a payment on this date."
+        }
+        if (sameCustomer && existingNumber != "_" && existingNumber == targetNumber) {
+            reasons += "This customer already has a payment with this number."
+        }
+        reasons.takeIf { it.isNotEmpty() }?.let { PaymentDuplicate(payment, it) }
+    }.sortedByDescending { paymentMillis(it.payment) ?: Long.MIN_VALUE }
+}
 
 fun totalPaymentAmount(rows: List<JSONObject>): Double = rows.sumOf { paymentAmountValue(it) ?: 0.0 }
 

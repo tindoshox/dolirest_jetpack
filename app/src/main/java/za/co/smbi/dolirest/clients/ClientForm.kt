@@ -17,15 +17,23 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import za.co.smbi.dolirest.workspace.DolibarrApi
 import za.co.smbi.dolirest.workspace.OfflineCache
+import za.co.smbi.dolirest.workspace.ApiException
 import za.co.smbi.dolirest.workspace.activeThirdParty
 import za.co.smbi.dolirest.settings.applyCase
 import za.co.smbi.dolirest.revealOnFocus
+import za.co.smbi.dolirest.errorText
 import java.io.IOException
+
+private data class PendingClient(
+    val payload: JSONObject,
+    val duplicates: List<ClientDuplicate>,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -100,6 +108,7 @@ fun ClientForm(api: DolibarrApi, cache: OfflineCache, initial: JSONObject? = nul
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmDiscard by remember { mutableStateOf(false) }
+    var duplicateConfirmation by remember { mutableStateOf<PendingClient?>(null) }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
@@ -152,23 +161,7 @@ fun ClientForm(api: DolibarrApi, cache: OfflineCache, initial: JSONObject? = nul
     } else name.isNotBlank() || address.isNotBlank() || town.isNotBlank() || phone.isNotBlank() ||
         mobile.isNotBlank() || fax.isNotBlank() || email.isNotBlank() || stateText.isNotBlank()
 
-    fun save() {
-        submitted = true
-        if (saving || validateClientName(name) != null || validateClientEmail(email) != null) return
-        val payload = clientPayload(
-            ClientDraft(
-                name,
-                address,
-                town,
-                countryId,
-                stateId,
-                phone,
-                mobile,
-                fax,
-                email,
-                kind
-            )
-        )
+    fun createClient(payload: JSONObject) {
         saving = true
         error = null
         scope.launch {
@@ -195,7 +188,52 @@ fun ClientForm(api: DolibarrApi, cache: OfflineCache, initial: JSONObject? = nul
         }
     }
 
-    fun close() { if (dirty && !saving) confirmDiscard = true else onClose() }
+    fun currentDraft() = ClientDraft(name, address, town, countryId, stateId, phone, mobile, fax, email, kind)
+
+    fun currentPayload(): JSONObject = clientPayload(currentDraft())
+
+    fun save() {
+        submitted = true
+        if (saving || validateClientName(name) != null || validateClientEmail(email) != null) return
+        val draft = currentDraft()
+        val payload = clientPayload(draft)
+        if (initial != null) {
+            createClient(payload)
+            return
+        }
+        saving = true
+        error = null
+        scope.launch {
+            try {
+                val duplicates = withContext(Dispatchers.IO) {
+                    val rows = mutableListOf<JSONObject>()
+                    api.forEachPage("thirdparties", "&sortfield=t.rowid&sortorder=ASC") { page ->
+                        for (index in 0 until page.length()) rows += page.getJSONObject(index)
+                    }
+                    possibleClientDuplicates(rows, draft)
+                }
+                if (payload.toString() != currentPayload().toString()) {
+                    error = "Client details changed while checking for duplicates. Review them and save again."
+                    saving = false
+                } else if (duplicates.isNotEmpty()) {
+                    duplicateConfirmation = PendingClient(payload, duplicates)
+                    saving = false
+                } else createClient(payload)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = if (e is IOException) "Could not check for duplicate clients while offline. No client was created."
+                    else "Could not check for duplicate clients. No client was created. ${errorText(e)}"
+                saving = false
+            }
+        }
+    }
+
+    fun close() {
+        if (duplicateConfirmation != null) duplicateConfirmation = null
+        else if (dirty && !saving) confirmDiscard = true
+        else onClose()
+    }
     BackHandler { close() }
 
     Scaffold(
@@ -274,6 +312,42 @@ fun ClientForm(api: DolibarrApi, cache: OfflineCache, initial: JSONObject? = nul
         confirmButton = { TextButton(onClick = { confirmDiscard = false; onClose() }) { Text("Discard") } },
         dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") } },
     )
+
+    duplicateConfirmation?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { duplicateConfirmation = null },
+            title = { Text("Possible duplicate client") },
+            text = {
+                Column(
+                    Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("Review the existing record(s). Create this client only if it should be a separate account.")
+                    pending.duplicates.forEach { duplicate ->
+                        val existing = duplicate.client
+                        HorizontalDivider()
+                        Text(partyText(existing, "name", "nom").ifBlank { "Unnamed client" },
+                            style = MaterialTheme.typography.titleSmall)
+                        Text(partyKindOf(existing).label)
+                        listOf(partyText(existing, "address"), partyText(existing, "town", "city"))
+                            .filter(String::isNotBlank).joinToString(", ").takeIf(String::isNotBlank)?.let { Text(it) }
+                        listOf(partyText(existing, "phone", "tel"), partyText(existing, "phone_mobile", "mobile", "mobile_phone"))
+                            .filter(String::isNotBlank).joinToString(" · ").takeIf(String::isNotBlank)?.let { Text("Phone: $it") }
+                        partyText(existing, "email").takeIf(String::isNotBlank)?.let { Text("Email: $it") }
+                        duplicate.reasons.forEach { Text("Warning: $it", color = MaterialTheme.colorScheme.error) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val payload = pending.payload
+                    duplicateConfirmation = null
+                    createClient(payload)
+                }) { Text("Confirm and create") }
+            },
+            dismissButton = { TextButton(onClick = { duplicateConfirmation = null }) { Text("Cancel") } },
+        )
+    }
 }
 
 @Composable

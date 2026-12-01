@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import org.json.JSONArray
 import za.co.smbi.dolirest.clients.FormField
 import za.co.smbi.dolirest.clients.SuggestField
 import za.co.smbi.dolirest.workspace.ApiException
@@ -36,6 +37,11 @@ import java.util.TimeZone
 import kotlin.collections.plus
 
 enum class InvoiceOutcome { Validated, DraftSaved, DraftNeedsRefresh }
+
+private data class PendingInvoice(
+    val payload: JSONObject,
+    val duplicates: List<InvoiceDuplicate>,
+)
 
 private const val DAY = 24L * 60 * 60 * 1000
 
@@ -98,6 +104,7 @@ fun InvoiceForm(
     var error by remember { mutableStateOf<String?>(null) }
     var warehouses by remember { mutableStateOf<List<Pair<Int, String>>?>(null) }
     var pendingInvoice by remember { mutableStateOf<String?>(null) }
+    var duplicateConfirmation by remember { mutableStateOf<PendingInvoice?>(null) }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
@@ -150,21 +157,7 @@ fun InvoiceForm(
         }
     }
 
-    fun submit() {
-        submitted = true
-        val selected = customer
-        if (working || selected == null || isFutureDate(
-                invoiceDate
-            ) || dueDate < invoiceDate || lines.any(::lineErrors)) return
-        val payload = try {
-            invoiceDraftPayload(
-                selected.optString("id"),
-                invoiceDate,
-                dueDate,
-                reference,
-                lines.map(::invoiceLinePayload)
-            )
-        } catch (e: ApiException) { error = e.message; return }
+    fun createInvoice(payload: JSONObject) {
         working = true
         error = null
         scope.launch {
@@ -199,6 +192,62 @@ fun InvoiceForm(
             } catch (e: Exception) {
                 error = if (e is java.io.IOException) "Could not reach Dolibarr. Check your internet connection and try again."
                 else _root_ide_package_.za.co.smbi.dolirest.errorText(e)
+                working = false
+            }
+        }
+    }
+
+    fun submit() {
+        submitted = true
+        val selected = customer
+        if (working || selected == null || isFutureDate(invoiceDate) || dueDate < invoiceDate || lines.any(::lineErrors)) return
+        val payload = try {
+            invoiceDraftPayload(
+                selected.optString("id"),
+                invoiceDate,
+                dueDate,
+                reference,
+                lines.map(::invoiceLinePayload)
+            )
+        } catch (e: ApiException) { error = e.message; return }
+        val customerId = selected.optString("id")
+        val duplicateCheckTime = System.currentTimeMillis()
+        val lineArray = payload.optJSONArray("lines") ?: JSONArray()
+        val proposedLines = List(lineArray.length()) { lineArray.getJSONObject(it) }
+        working = true
+        error = null
+        scope.launch {
+            try {
+                val duplicates = withContext(Dispatchers.IO) {
+                    SyncService.refreshClientInvoices(api, cache, customerId, "")
+                    val invoices = cache.readRows("invoices")
+                        ?: throw ApiException("Saved invoices are unavailable for duplicate checking.")
+                    val candidates = invoicesForDuplicateCheck(invoices, customerId, duplicateCheckTime)
+                    val existingLines = candidates.associate { existing ->
+                        val id = existing.optString("id")
+                        if (id.toLongOrNull()?.let { it > 0 } != true) {
+                            throw ApiException("An existing invoice has no valid ID for duplicate checking.")
+                        }
+                        val live = SyncService.refreshInvoice(api, cache, id)
+                        val array = live.optJSONArray("lines")
+                            ?: throw ApiException("Dolibarr did not return lines for invoice ${existing.optString("ref")}.")
+                        val linesForInvoice = List(array.length()) { array.getJSONObject(it) }
+                        id to linesForInvoice
+                    }
+                    findInvoiceDuplicates(
+                        invoices, customerId, duplicateCheckTime, proposedLines, existingLines,
+                        payload.optString("ref_customer"),
+                    )
+                }
+                if (duplicates.isNotEmpty()) {
+                    duplicateConfirmation = PendingInvoice(payload, duplicates)
+                    working = false
+                } else createInvoice(payload)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = if (e is java.io.IOException) "Could not check for duplicate invoices while offline. No invoice was created."
+                    else "Could not check for duplicate invoices. No invoice was created. ${_root_ide_package_.za.co.smbi.dolirest.errorText(e)}"
                 working = false
             }
         }
@@ -335,6 +384,41 @@ fun InvoiceForm(
         confirmButton = { TextButton(onClick = { confirmDiscard = false; onClose() }) { Text("Discard") } },
         dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") } },
     )
+
+    duplicateConfirmation?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { duplicateConfirmation = null },
+            title = { Text("Possible duplicate invoice") },
+            text = {
+                Column(
+                    Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("Review the existing invoice(s) before proceeding. Confirm that this new invoice is correct.")
+                    pending.duplicates.forEach { duplicate ->
+                        val existing = duplicate.invoice
+                        HorizontalDivider()
+                        Text(existing.optString("ref").ifBlank { "Invoice ${existing.optString("id")}" },
+                            style = MaterialTheme.typography.titleSmall)
+                        invoiceDuplicateDateMillis(existing)?.let { Text("Date: ${formatDate(it)}") }
+                        Text("Customer: ${existing.optString("thirdparty_name").ifBlank { customerLabel(customer!!) }}")
+                        Text("Total: ${money(invoiceTotalValue(existing))}")
+                        duplicate.reasons.forEach { Text("Warning: $it", color = MaterialTheme.colorScheme.error) }
+                        duplicate.lines.take(3).forEach { line -> Text("- ${invoiceLineView(line).title}") }
+                        if (duplicate.lines.size > 3) Text("...and ${duplicate.lines.size - 3} more lines")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val payload = pending.payload
+                    duplicateConfirmation = null
+                    createInvoice(payload)
+                }) { Text("Confirm and create") }
+            },
+            dismissButton = { TextButton(onClick = { duplicateConfirmation = null }) { Text("Cancel") } },
+        )
+    }
 
     warehouses?.let { list ->
         var text by remember { mutableStateOf("") }

@@ -1,7 +1,7 @@
-# Dolirest for Android
+# Dolirest for Android 2.0
 
-A native Jetpack Compose port of the Flutter Dolirest app, a client for **Dolibarr ERP/CRM**.
-It keeps the original look, logo and behaviour.
+Dolirest 2.0 is a major native Jetpack Compose rewrite of the Flutter app and a client for **Dolibarr ERP/CRM**.
+It keeps the original look, logo and behaviour while using native Android screens and offline-first data handling.
 
 ## Features
 
@@ -21,8 +21,11 @@ It keeps the original look, logo and behaviour.
   requests to reduce server load. Sync continues while the app is locked, but may be interrupted if Android stops the process.
   An automatic sync runs when unlocking without a completed sync, or when the last sync is over 15 minutes old.
 - Dashboard, customers/suppliers (create, edit, delete, customer statements), invoices (create, validate, PDF,
-  payments, set to paid), payments by month (record a payment by selecting an open invoice with an outstanding
-  balance), quotations (create, validate, PDF), and reports (when the module is enabled).
+  payments, confirmed returns through a credit-note workflow, set to paid), payments by month (record a payment
+  by selecting an open invoice with an outstanding balance), quotations (create, validate, PDF), and reports
+  (when the module is enabled).
+- Client, invoice and payment creation warn about possible duplicates; existing records are previewed and require
+  confirmation before proceeding.
 - Invoice details load from cache immediately and refresh the invoice in the background. Invoice lines returned
   by list requests are cached during sync; missing open-invoice lines are fetched separately. Automatic sync
   refreshes changed lines and fills missing open-invoice line caches. Its payments are refreshed
@@ -35,8 +38,8 @@ It keeps the original look, logo and behaviour.
   the payment is not submitted again. Invoice and payment dates cannot be in the future; due dates can be.
 - Settings, accessible at the bottom of the navigation drawer or rail: dark theme, uppercase text fields,
   optional first invoice-line description for open invoices in the invoice list (up to eight characters),
-  biometric unlock, About, and log out (clears all local data). Missing open-invoice lines are loaded as
-  list items appear when online.
+  optional invoice return credit button (off by default), biometric unlock, About, and log out (clears all
+  local data). Missing open-invoice lines are loaded as list items appear when online.
 - A 401/403 response from Dolibarr clears saved credentials and data and returns to the connect screen.
 - Every HTTP call is logged under the `DolirestHttp` Logcat tag (the API key is never logged).
 

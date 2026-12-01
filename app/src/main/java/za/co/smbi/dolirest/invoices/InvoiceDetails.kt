@@ -6,6 +6,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.util.Log
@@ -17,6 +18,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -66,6 +68,7 @@ private fun TextCard(text: String) {
 @Composable
 fun InvoiceDetails(
     invoice: JSONObject, cache: OfflineCache, api: DolibarrApi, refresh: Int,
+    showReturnCreditButton: Boolean = false,
     onChanged: () -> Unit = {}, onDeleted: () -> Unit = {}, onMessage: (String) -> Unit = {},
     onAddPayment: (JSONObject, Double) -> Unit = { _, _ -> },
 ) {
@@ -74,6 +77,7 @@ fun InvoiceDetails(
     var busy by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmPaid by remember { mutableStateOf(false) }
+    var confirmReturn by remember { mutableStateOf(false) }
     var warehouses by remember { mutableStateOf<List<Pair<Int, String>>?>(null) }
     var pdfBytes by remember { mutableStateOf<ByteArray?>(null) }
     val pdfSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
@@ -101,6 +105,22 @@ fun InvoiceDetails(
     var paymentTypes by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var paymentTypesError by remember { mutableStateOf(false) }
     val id = invoice.optString("id")
+    var pendingReturnCreditNoteId by rememberSaveable(id) { mutableStateOf<String?>(null) }
+    var pendingReturnStageName by rememberSaveable(id) { mutableStateOf<String?>(null) }
+    var returnNeedsReview by rememberSaveable(id) { mutableStateOf(false) }
+    var returnProgressLoaded by rememberSaveable(id) { mutableStateOf(false) }
+
+    LaunchedEffect(id) {
+        val savedProgress = withContext(Dispatchers.IO) { cache.readInvoiceReturnProgress(id) }
+        val savedCreditNoteId = savedProgress?.optString("creditNoteId")
+            ?.takeIf { it.toLongOrNull()?.let { value -> value > 0 } == true }
+        pendingReturnCreditNoteId = savedCreditNoteId
+        pendingReturnStageName = savedProgress?.optString("stage")
+            ?.takeIf { stage -> CreditReturnStage.values().any { it.name == stage } }
+            ?: if (savedCreditNoteId != null) CreditReturnStage.Validate.name else null
+        returnNeedsReview = savedProgress?.optBoolean("needsReview") == true
+        returnProgressLoaded = true
+    }
 
     LaunchedEffect(id, payments) {
         if (payments.none { paymentTypeLabel(it, paymentTypes) == null && hasPaymentTypeIdentifier(
@@ -271,6 +291,149 @@ fun InvoiceDetails(
         }
     }
 
+    fun returnInvoice() {
+        if (!returnProgressLoaded) {
+            onMessage("Return status is still loading. Try again in a moment.")
+            return
+        }
+        val source = current
+        val firstLine = lines?.firstOrNull()
+        val amount = invoiceOutstanding(source, payments)
+        val resumeCreditNoteId = pendingReturnCreditNoteId
+        val resumeStage = pendingReturnStageName?.let { name ->
+            CreditReturnStage.values().firstOrNull { it.name == name }
+        } ?: CreditReturnStage.Create
+        if ((resumeCreditNoteId == null && invoiceStatus(source) != "1") || source.optString("type") == "2" ||
+            (resumeCreditNoteId == null && (firstLine == null || amount <= 0.005)) ||
+            (resumeCreditNoteId == null && returnNeedsReview)
+        ) {
+            onMessage(
+                if (returnNeedsReview) "Check Dolibarr for a credit note before attempting this return again."
+                else "Only validated, unpaid invoices with at least one line can be returned."
+            )
+            return
+        }
+        busy = "return"
+        scope.launch {
+            val creditNoteId = try {
+                withContext(Dispatchers.IO) {
+                    performInvoiceReturn(
+                        source,
+                        firstLine ?: JSONObject(),
+                        amount,
+                        send = { method, endpoint, body -> api.send(method, endpoint, body) },
+                        get = { endpoint -> api.get(endpoint) },
+                        existingCreditNoteId = resumeCreditNoteId,
+                        startAt = resumeStage,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val refreshError = try {
+                    withContext(Dispatchers.IO) {
+                        SyncService.refreshClientInvoices(api, cache, source.optString("socid"), id)
+                    }
+                    null
+                } catch (refreshFailure: CancellationException) {
+                    throw refreshFailure
+                } catch (refreshFailure: Exception) {
+                    refreshFailure
+                }
+                if (e is CreditReturnException) {
+                    if (e.creditNoteId != null) {
+                        pendingReturnCreditNoteId = e.creditNoteId
+                        pendingReturnStageName = e.stage.name
+                        returnNeedsReview = false
+                    } else if (e.stage == CreditReturnStage.Create) {
+                        returnNeedsReview = true
+                    }
+                }
+                val progressSaveError = if (e is CreditReturnException &&
+                    (e.creditNoteId != null || e.stage == CreditReturnStage.Create)
+                ) {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            cache.saveInvoiceReturnProgress(
+                                id,
+                                JSONObject()
+                                    .put("creditNoteId", e.creditNoteId ?: JSONObject.NULL)
+                                    .put("stage", e.creditNoteId?.let { pendingReturnStageName } ?: JSONObject.NULL)
+                                    .put("needsReview", e.creditNoteId == null),
+                            )
+                        }
+                        null
+                    } catch (saveFailure: CancellationException) {
+                        throw saveFailure
+                    } catch (saveFailure: Exception) {
+                        saveFailure
+                    }
+                } else {
+                    null
+                }
+                val detail = if (e is CreditReturnException) {
+                    val cause = e.cause as? Exception ?: e
+                    if (e.creditNoteId == null) {
+                        "Return stopped while trying to ${e.stage.label}. The credit note may have been created; check Dolibarr before retrying. ${failure(cause)}"
+                    } else {
+                        "Return stopped while trying to ${e.stage.label}. Credit note ${e.creditNoteId} was created, but later steps were not completed. ${failure(cause)}"
+                    }
+                } else {
+                    failure(e)
+                }
+                onChanged()
+                reload++
+                onMessage(
+                    listOfNotNull(
+                        detail,
+                        refreshError?.let { "Invoice data could not be refreshed: ${failure(it)}" },
+                        progressSaveError?.let { "Return progress could not be saved: ${failure(it)}" },
+                    ).joinToString(" ")
+                )
+                busy = null
+                return@launch
+            }
+
+            val progressClearError = try {
+                withContext(Dispatchers.IO) { cache.deleteInvoiceReturnProgress(id) }
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                e
+            }
+            if (progressClearError == null) {
+                pendingReturnCreditNoteId = null
+                pendingReturnStageName = null
+                returnNeedsReview = false
+            } else {
+                pendingReturnCreditNoteId = creditNoteId
+                pendingReturnStageName = CreditReturnStage.SetPaid.name
+                returnNeedsReview = false
+            }
+            val refreshError = try {
+                withContext(Dispatchers.IO) {
+                    SyncService.refreshClientInvoices(api, cache, source.optString("socid"), id)
+                }
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                e
+            }
+            onChanged()
+            reload++
+            busy = null
+            onMessage(
+                listOfNotNull(
+                    "Return completed. Credit note $creditNoteId was applied and the invoice was marked paid.",
+                    refreshError?.let { "Invoice data could not be refreshed: ${failure(it)}" },
+                    progressClearError?.let { "Local return progress could not be cleared: ${failure(it)}" },
+                ).joinToString(" ")
+            )
+        }
+    }
+
     fun deleteDraft() {
         busy = "delete"
         scope.launch {
@@ -334,6 +497,22 @@ fun InvoiceDetails(
                             Spacer(Modifier.width(8.dp))
                             Text("Payment")
                         }
+                        if (!loading && returnProgressLoaded && !returnNeedsReview && current.optString("type") != "2" &&
+                            (pendingReturnCreditNoteId != null ||
+                                (showReturnCreditButton && invoiceStatus(current) == "1" &&
+                                    outstanding > 0.005 && lines?.isNotEmpty() == true))
+                        ) Button(onClick = { confirmReturn = true }, enabled = busy == null) {
+                            if (busy == "return") CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                            else Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                when {
+                                    busy == "return" -> "Returning..."
+                                    pendingReturnCreditNoteId != null -> "Continue return"
+                                    else -> "Return"
+                                }
+                            )
+                        }
                         if (invoiceStatus(current) == "1" && outstanding <= 0.005 && !loading) Button(onClick = { confirmPaid = true }, enabled = busy == null) {
                             if (busy == "paid") CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                             else Icon(Icons.Outlined.TaskAlt, contentDescription = null, Modifier.size(18.dp))
@@ -354,6 +533,14 @@ fun InvoiceDetails(
                                 Text(if (busy == "delete") "Deleting..." else "Delete draft")
                             }
                         }
+                    }
+                    if (returnNeedsReview) {
+                        Text(
+                            "Credit-note creation could not be confirmed. Check Dolibarr before retrying.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(top = 10.dp),
+                        )
                     }
                 }
             }
@@ -409,6 +596,37 @@ fun InvoiceDetails(
         confirmButton = { TextButton(onClick = { confirmPaid = false; setToPaid() }) { Text("Set to paid") } },
         dismissButton = { TextButton(onClick = { confirmPaid = false }) { Text("Cancel") } },
     )
+
+    if (confirmReturn) {
+        val lineTitle = lines?.firstOrNull()?.let { invoiceLineView(it).title }.orEmpty()
+        val pendingCreditNote = pendingReturnCreditNoteId
+        val pendingStage = pendingReturnStageName?.let { name ->
+            CreditReturnStage.values().firstOrNull { it.name == name }
+        }
+        AlertDialog(
+            onDismissRequest = { confirmReturn = false },
+            title = { Text(if (pendingCreditNote == null) "Return item and apply credit?" else "Continue return?") },
+            text = {
+                if (pendingCreditNote == null) {
+                    Text(
+                        "This will create a credit note for ${money(outstanding)} using \"$lineTitle\", validate it, " +
+                            "make the credit available, apply it to this invoice, and mark the invoice as paid."
+                    )
+                } else {
+                    Text(
+                        "Continue with existing credit note $pendingCreditNote at step " +
+                            "${pendingStage?.label ?: "continue the return"}; no new credit note will be created."
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmReturn = false; returnInvoice() }) {
+                    Text(if (pendingCreditNote == null) "Return item" else "Continue")
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmReturn = false }) { Text("Cancel") } },
+        )
+    }
 
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },

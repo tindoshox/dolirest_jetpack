@@ -65,6 +65,28 @@ class OfflineCache(context: Context) {
         return "invoice_lines_$invoiceId"
     }
 
+    private fun invoiceReturnProgressKey(invoiceId: String): String {
+        require(invoiceId.toLongOrNull()?.let { it > 0 } == true) { "Invalid invoice id." }
+        return "invoice_return_$invoiceId"
+    }
+
+    fun readInvoiceReturnProgress(invoiceId: String): JSONObject? =
+        readObject(invoiceReturnProgressKey(invoiceId))
+
+    fun saveInvoiceReturnProgress(invoiceId: String, progress: JSONObject) {
+        val session = Session()
+        try {
+            session.writeObject(invoiceReturnProgressKey(invoiceId), progress)
+        } finally {
+            session.abort()
+        }
+    }
+
+    fun deleteInvoiceReturnProgress(invoiceId: String) {
+        val progress = file(invoiceReturnProgressKey(invoiceId))
+        if (progress.exists()) check(progress.delete()) { "Could not remove invoice return progress." }
+    }
+
     fun readInvoiceLines(invoiceId: String): List<JSONObject>? {
         val lines = readObject(invoiceLinesKey(invoiceId))?.optJSONArray("lines") ?: return null
         if ((0 until lines.length()).any { lines.optJSONObject(it) == null }) {
@@ -247,6 +269,7 @@ class OfflineCache(context: Context) {
     fun deleteInvoice(id: String) {
         val linesFile = file(invoiceLinesKey(id))
         val paymentsFile = file(invoicePaymentsKey(id))
+        deleteInvoiceReturnProgress(id)
         deleteRow("invoices", id)
         check(!linesFile.exists() || linesFile.delete()) { "Could not remove cached invoice lines." }
         check(!paymentsFile.exists() || paymentsFile.delete()) { "Could not remove cached invoice payments." }

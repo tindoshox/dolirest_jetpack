@@ -48,6 +48,7 @@ fun SettingsScreen(
             SettingsToggle("Dark theme", Icons.Outlined.DarkMode, settings.darkMode, settings::updateDarkMode)
             SettingsToggle("Uppercase text fields", Icons.Outlined.TextFields, settings.uppercase, settings::updateUppercase)
             SettingsToggle("Show product in open invoice list", Icons.AutoMirrored.Outlined.ReceiptLong, settings.showInvoiceProduct, settings::updateShowInvoiceProduct)
+            SettingsToggle("Show return credit button", Icons.Outlined.Payments, settings.showReturnCreditButton, settings::updateShowReturnCreditButton)
             SettingsToggle("Show state filter in client list", Icons.Outlined.FilterAlt, settings.showStateFilter, settings::updateShowStateFilter)
             SettingsToggle("Fingerprint / Face unlock", Icons.Outlined.Fingerprint, settings.biometric) { enabled ->
                 if (enabled) onEnableBiometric() else settings.updateBiometric(false)
