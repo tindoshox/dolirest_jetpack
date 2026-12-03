@@ -166,23 +166,25 @@ fun QuotationForm(api: DolibarrApi, cache: OfflineCache, onClose: () -> Unit, on
                     helper = if (loading) "Loading customers..." else if (customers.isEmpty()) "No cached customers. Sync to load customers." else null,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton({ datePicker = "date" }, Modifier.weight(1f)) {
-                        Icon(Icons.Outlined.CalendarToday, contentDescription = null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Quotation date: ${
-                            formatDate(
-                                date
-                            )
-                        }", maxLines = 1)
+                    OutlinedButton(
+                        onClick = { datePicker = "date" },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Quotation date")
+                            Text(formatDate(date), style = MaterialTheme.typography.bodySmall)
+                        }
                     }
-                    OutlinedButton({ datePicker = "valid" }, Modifier.weight(1f)) {
-                        Icon(Icons.Outlined.Event, contentDescription = null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Valid until: ${
-                            formatDate(
-                                validUntil
-                            )
-                        }", maxLines = 1)
+                    OutlinedButton(
+                        onClick = { datePicker = "valid" },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Valid until")
+                            Text(formatDate(validUntil), style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
                 FormField(Modifier,

@@ -300,15 +300,25 @@ fun InvoiceForm(
                     helper = if (loading) "Loading customers..." else if (customers.isEmpty()) "No cached customers. Sync to load customers." else null,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton({ datePicker = "invoice" }, Modifier.weight(1f)) {
-                        Icon(Icons.Outlined.CalendarToday, contentDescription = null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Invoice date: ${formatDate(invoiceDate)}", maxLines = 1)
+                    OutlinedButton(
+                        onClick = { datePicker = "invoice" },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Invoice date")
+                            Text(formatDate(invoiceDate), style = MaterialTheme.typography.bodySmall)
+                        }
                     }
-                    OutlinedButton({ datePicker = "due" }, Modifier.weight(1f)) {
-                        Icon(Icons.Outlined.Event, contentDescription = null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Due date: ${formatDate(dueDate)}", maxLines = 1)
+                    OutlinedButton(
+                        onClick = { datePicker = "due" },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Due date")
+                            Text(formatDate(dueDate), style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
                 if (submitted && isFutureDate(invoiceDate)) {
