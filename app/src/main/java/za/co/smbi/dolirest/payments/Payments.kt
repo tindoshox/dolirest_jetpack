@@ -7,8 +7,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
@@ -44,10 +46,12 @@ fun PaymentList(
     syncing: Boolean,
     onAddPayment: (JSONObject, Double) -> Unit,
     onRefresh: (PaymentMonth) -> Unit,
+    onOpenPending: () -> Unit,
 ) {
     var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var invoices by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var payments by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var pendingPayments by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var showInvoicePicker by remember { mutableStateOf(false) }
     val months = remember { lastPaymentMonths() }
@@ -109,6 +113,7 @@ fun PaymentList(
         rows = data.first
         invoices = data.second
         payments = data.third
+        pendingPayments = withContext(Dispatchers.IO) { cache.readPendingPayments() }
         if (cache.hasPaymentMonth(selectedMonth)) {
             monthComplete = true
             monthError = null
@@ -119,7 +124,8 @@ fun PaymentList(
     val payable = remember(invoices, payments) {
         payableInvoices(
             invoices,
-            payments
+            payments,
+            pendingPayments,
         )
     }
 
@@ -141,6 +147,10 @@ fun PaymentList(
                     }
                 }
             }
+            TextButton(onClick = onOpenPending, modifier = Modifier.padding(horizontal = 16.dp)) {
+                Text("View payments saved for later")
+            }
+
             monthError?.let { message ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(message, Modifier.weight(1f), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -195,6 +205,123 @@ fun PaymentList(
             onAddPayment(option.invoice, option.outstanding)
         },
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PendingPayments(cache: OfflineCache, refresh: Int, onBack: () -> Unit) {
+    var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var editing by remember { mutableStateOf<JSONObject?>(null) }
+    var deleting by remember { mutableStateOf<JSONObject?>(null) }
+    LaunchedEffect(cache, refresh) {
+        rows = withContext(Dispatchers.IO) { cache.readPendingPayments() }
+    }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Payments saved for later") },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Rounded.Close, contentDescription = "Back") } },
+            )
+        },
+    ) { padding ->
+        if (rows.isEmpty()) {
+            Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("No payments are waiting for submission.")
+            }
+        } else {
+            LazyColumn(
+                Modifier.padding(padding).fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(rows, key = { it.optString("id") }) { row ->
+                    Card(Modifier.fillMaxWidth()) {
+                        ListItem(
+                            headlineContent = {
+                                Text(row.optString("invoice_ref").ifBlank { "Invoice ${row.optString("invoice_id")}" })
+                            },
+                            supportingContent = {
+                                Text("${row.optString("customer_name").ifBlank { "Customer unavailable" }} · ${row.optString("amount")}")
+                            },
+                            trailingContent = {
+                                Row {
+                                    TextButton(onClick = { editing = row }) { Text("Edit") }
+                                    IconButton(onClick = { deleting = row }) {
+                                        Icon(Icons.Outlined.Delete, contentDescription = "Delete")
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+    editing?.let { row ->
+        var amount by remember(row) { mutableStateOf(row.optString("amount")) }
+        var number by remember(row) { mutableStateOf(row.optString("number")) }
+        var error by remember(row) { mutableStateOf<String?>(null) }
+        var lowConfirm by remember(row) { mutableStateOf(false) }
+        fun saveEdit() {
+            val updated = JSONObject(row.toString()).put("amount", amount).put("number", number)
+            updated.put("payload", JSONObject(row.optString("payload"))
+                .put("amount", amount).put("num_payment", number).toString())
+            rows = rows.map { if (it.optString("id") == updated.optString("id")) updated else it }
+            cache.upsertRow("pending_payments", updated)
+            editing = null
+        }
+        AlertDialog(
+            onDismissRequest = { editing = null },
+            title = { Text("Edit saved payment") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(amount, { amount = it }, label = { Text("Amount") }, singleLine = true)
+                    OutlinedTextField(number, { number = it.filter(Char::isDigit) }, label = { Text("Payment number") }, singleLine = true)
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val value = amount.toDoubleOrNull()
+                    if (value == null || !value.isFinite() || value <= 0.0) {
+                        error = "Enter an amount greater than zero."
+                    } else if (value < 100.0) {
+                        lowConfirm = true
+                    } else {
+                        saveEdit()
+                    }
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } },
+        )
+        if (lowConfirm) AlertDialog(
+            onDismissRequest = { lowConfirm = false },
+            title = { Text("Confirm small payment") },
+            text = { Text("The payment amount is less than 100. Do you want to continue?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    lowConfirm = false
+                    saveEdit()
+                }) { Text("Confirm") }
+            },
+            dismissButton = { TextButton(onClick = { lowConfirm = false }) { Text("Cancel") } },
+        )
+    }
+    deleting?.let { row ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Delete saved payment?") },
+            text = { Text("This payment will be removed and will not be submitted.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    cache.deleteRow("pending_payments", row.optString("id"))
+                    rows = rows.filterNot { it.optString("id") == row.optString("id") }
+                    deleting = null
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+        )
+    }
 }
 
 @Composable

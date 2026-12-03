@@ -228,6 +228,11 @@ class DolibarrApi private constructor(private val credentials: Credentials, priv
         }
     }
 
+    /** Performs a minimal authenticated request to confirm the Dolibarr server is reachable. */
+    fun checkConnection() {
+        get("thirdparties", "?limit=1")
+    }
+
     /** Sends a JSON body with POST or PUT and returns the trimmed response text. */
     fun send(method: String, endpoint: String, body: JSONObject): String {
         val (status, text) = call(method, endpoint, body = body)

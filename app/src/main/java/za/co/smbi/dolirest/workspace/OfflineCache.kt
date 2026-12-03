@@ -10,6 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import za.co.smbi.dolirest.dashboard.invoiceStatus
 import za.co.smbi.dolirest.payments.PaymentMonth
+import za.co.smbi.dolirest.payments.capturePaymentAndUpdateDueDate
 import za.co.smbi.dolirest.payments.invoicePaymentRows
 import za.co.smbi.dolirest.payments.lastPaymentMonths
 import za.co.smbi.dolirest.payments.mergePaymentRange
@@ -17,6 +18,8 @@ import za.co.smbi.dolirest.payments.paymentMillis
 import za.co.smbi.dolirest.payments.paymentMonthStart
 import za.co.smbi.dolirest.payments.paymentRangeQuery
 import za.co.smbi.dolirest.payments.shiftPaymentMonth
+import za.co.smbi.dolirest.payments.possiblePaymentDuplicates
+import za.co.smbi.dolirest.payments.withPaymentRelations
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.ExecutionException
@@ -260,6 +263,15 @@ class OfflineCache(context: Context) {
         writeAll(key, rows)
     }
 
+    fun readPendingPayments(): List<JSONObject> = readRows("pending_payments").orEmpty()
+
+    @Synchronized
+    fun addPendingPayment(row: JSONObject): String {
+        val id = row.optString("id").ifBlank { UUID.randomUUID().toString() }
+        upsertRow("pending_payments", JSONObject(row.toString()).put("id", id))
+        return id
+    }
+
     @Synchronized
     fun deleteRow(key: String, id: String) {
         writeAll(key, (readRows(key) ?: return).filter { it.optString("id") != id })
@@ -490,6 +502,58 @@ object SyncService {
     fun syncInvoicePayments(api: DolibarrApi, cache: OfflineCache, invoiceId: String) {
         val data = api.get("invoices/$invoiceId/payments")
         cache.replaceInvoicePayments(invoiceId, data)
+    }
+
+    data class PendingPaymentSyncResult(
+        val submitted: Int,
+        val duplicates: Int,
+        val failed: Int,
+        val dueDateWarnings: Int,
+    )
+
+    /** Refreshes affected invoices, checks duplicates, and submits saved payments. */
+    fun submitPendingPayments(api: DolibarrApi, cache: OfflineCache): PendingPaymentSyncResult {
+        var submitted = 0
+        var duplicates = 0
+        var failed = 0
+        var dueDateWarnings = 0
+        cache.readPendingPayments().forEach { pending ->
+            try {
+                val invoiceId = pending.optString("invoice_id")
+                syncInvoicePayments(api, cache, invoiceId)
+                val payments = (cache.readRows("paiements").orEmpty() +
+                    cache.readInvoicePayments(invoiceId).orEmpty())
+                    .distinctBy { it.optString("id").ifBlank { it.toString() } }
+                val existing = possiblePaymentDuplicates(
+                    withPaymentRelations(
+                        payments,
+                        cache.readRows("thirdparties").orEmpty(),
+                        cache.readRows("invoices").orEmpty(),
+                    ),
+                    pending.optString("socid"),
+                    pending.optLong("payment_date"),
+                    pending.optString("number"),
+                )
+                if (existing.isNotEmpty()) {
+                    duplicates++
+                    return@forEach
+                }
+                val dueError = capturePaymentAndUpdateDueDate(
+                    invoiceId,
+                    JSONObject(pending.optString("payload")),
+                    pending.optLong("due_date"),
+                    api::send,
+                )
+                cache.deleteRow("pending_payments", pending.optString("id"))
+                submitted++
+                if (dueError != null) dueDateWarnings++
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                failed++
+            }
+        }
+        return PendingPaymentSyncResult(submitted, duplicates, failed, dueDateWarnings)
     }
 
     val moduleNames = setOf("propal", "proposal", "proposals", "quotation", "quotations")

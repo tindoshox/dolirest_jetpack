@@ -84,6 +84,7 @@ import za.co.smbi.dolirest.invoices.withCustomerNames
 import za.co.smbi.dolirest.payments.InvoicePaymentPicker
 import za.co.smbi.dolirest.payments.PaymentForm
 import za.co.smbi.dolirest.payments.PaymentList
+import za.co.smbi.dolirest.payments.PendingPayments
 import za.co.smbi.dolirest.payments.paymentMonthAt
 import za.co.smbi.dolirest.quotations.QuotationDetails
 import za.co.smbi.dolirest.quotations.QuotationForm
@@ -100,6 +101,7 @@ import za.co.smbi.dolirest.workspace.DolibarrApi
 import za.co.smbi.dolirest.workspace.OfflineCache
 import za.co.smbi.dolirest.workspace.SyncService
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 
 internal fun errorText(error: Exception): String = when (error) {
@@ -381,6 +383,7 @@ private val invoicesTab = Tab("Invoices", "invoices", icon = Icons.AutoMirrored.
 private val paymentsTab = Tab("Payments", "paiements", icon = Icons.Outlined.Payments, selectedIcon = Icons.Rounded.Payments)
 private val reportsTab = Tab("Reports", "reports", icon = Icons.Outlined.BarChart, selectedIcon = Icons.Rounded.BarChart)
 private val baseTabs = listOf(homeTab, clientsTab, invoicesTab, paymentsTab)
+private const val PENDING_PAYMENT_CHECK_INTERVAL_MS = 30_000L
 
 @Composable
 private fun BrandMark(size: Int) {
@@ -399,6 +402,21 @@ private fun WorkspaceScreen(
             client.onUnauthorized = { android.os.Handler(android.os.Looper.getMainLooper()).post { currentUnauthorized() } }
         }
     }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var appStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> appStarted = true
+                Lifecycle.Event.ON_STOP -> appStarted = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var about by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -415,6 +433,7 @@ private fun WorkspaceScreen(
     var invoiceForm by remember { mutableStateOf<JSONObject?>(null) }
     var editingClient by remember { mutableStateOf<JSONObject?>(null) }
     var paymentFor by remember { mutableStateOf<Pair<JSONObject, Double>?>(null) }
+    var pendingPaymentsPage by remember { mutableStateOf(false) }
     var creatingInvoice by remember { mutableStateOf(false) }
     var creatingQuotation by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
@@ -424,8 +443,37 @@ private fun WorkspaceScreen(
     var syncFraction by remember { mutableFloatStateOf(0f) }
     var lastSynced by remember { mutableStateOf(cache.lastSynced()) }
     var lastBack by remember { mutableLongStateOf(0L) }
+    val pendingSubmissionLock = remember { AtomicBoolean(false) }
     val windowWidth = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
     val useRail = windowWidth >= 600.dp
+
+    suspend fun submitPendingPaymentsWhenReachable(): SyncService.PendingPaymentSyncResult? {
+        if (!pendingSubmissionLock.compareAndSet(false, true)) return null
+        try {
+            return withContext(Dispatchers.IO) {
+                if (cache.readPendingPayments().isEmpty()) return@withContext null
+                api.checkConnection()
+                SyncService.submitPendingPayments(api, cache)
+            }
+        } finally {
+            pendingSubmissionLock.set(false)
+        }
+    }
+
+    fun pendingPaymentResultMessage(result: SyncService.PendingPaymentSyncResult): String? {
+        val details = buildList {
+            if (result.submitted > 0) add("${result.submitted} saved payment(s) submitted")
+            if (result.duplicates > 0) add("${result.duplicates} held as possible duplicates")
+            if (result.failed > 0) add("${result.failed} still pending")
+        }
+        return details.takeIf { it.isNotEmpty() }?.joinToString(", ")
+    }
+
+    fun reportPendingPaymentResult(result: SyncService.PendingPaymentSyncResult) {
+        pendingPaymentResultMessage(result)?.let { message ->
+            scope.launch { snackbar.showSnackbar(message) }
+        }
+    }
 
     fun enableBiometric() {
         val activity = context as? FragmentActivity
@@ -459,8 +507,10 @@ private fun WorkspaceScreen(
         scope.launch {
             syncFraction = 0f
             var progressStep = -1
+            var pendingResult: SyncService.PendingPaymentSyncResult? = null
             val job = coroutineContext[Job]
             try {
+                pendingResult = submitPendingPaymentsWhenReachable()
                 withContext(Dispatchers.IO) {
                     SyncService.sync(api, cache, manual = manual, checkActive = { job?.ensureActive() }) { step, total, label ->
                         scope.launch {
@@ -476,6 +526,7 @@ private fun WorkspaceScreen(
                 lastSynced = cache.lastSynced()
                 refresh++
                 if (manual) scope.launch { snackbar.showSnackbar("Sync complete") }
+                pendingResult?.let(::reportPendingPaymentResult)
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: Exception) {
@@ -487,6 +538,25 @@ private fun WorkspaceScreen(
             } finally {
                 syncing = false
             }
+        }
+    }
+
+    LaunchedEffect(api, locked, appStarted) {
+        if (locked || !appStarted) return@LaunchedEffect
+        while (true) {
+            if (!syncing && withContext(Dispatchers.IO) { cache.readPendingPayments().isNotEmpty() }) {
+                try {
+                    submitPendingPaymentsWhenReachable()?.let { result ->
+                        refresh++
+                        reportPendingPaymentResult(result)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    android.util.Log.w("DolirestHttp", "Pending payments remain queued; server probe failed.", e)
+                }
+            }
+            delay(PENDING_PAYMENT_CHECK_INTERVAL_MS)
         }
     }
 
@@ -741,9 +811,11 @@ private fun WorkspaceScreen(
                                 }, onAdd = { creatingQuotation = true }) { detail = it }
                         }
                         else if (selected.endpoint == "paiements") listStateHolder.SaveableStateProvider(selected.endpoint) {
-                            PaymentList(
+                            if (pendingPaymentsPage) PendingPayments(cache, refresh) { pendingPaymentsPage = false }
+                            else PaymentList(
                                 cache, api, refresh, syncing || refreshing,
                                 onAddPayment = { invoice, due -> paymentFor = invoice to due },
+                                onOpenPending = { pendingPaymentsPage = true },
                                 onRefresh = { month ->
                                     scopedRefresh {
                                         SyncService.refreshPaymentMonth(
@@ -1046,11 +1118,13 @@ private fun Dashboard(
     var identity by remember { mutableStateOf<DashboardIdentity?>(null) }
     var invoices by remember { mutableStateOf<List<JSONObject>?>(null) }
     var payments by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var pendingPayments by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var showPaymentPicker by remember { mutableStateOf(false) }
     LaunchedEffect(refresh) {
         withContext(Dispatchers.IO) {
             identity = dashboardIdentity(cache.readObject("company"), cache.readObject("user"))
             payments = cache.readRows("paiements") ?: emptyList()
+            pendingPayments = cache.readPendingPayments()
             invoices = withCustomerNames(
                 cache.readRows("invoices") ?: emptyList(),
                 cache.readRows("thirdparties") ?: emptyList()
@@ -1086,7 +1160,7 @@ private fun Dashboard(
                 if (wide) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { shortcuts.forEach { it(Modifier.weight(1f)) } }
                 else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { shortcuts.forEach { it(Modifier.fillMaxWidth()) } }
                 if (showPaymentPicker) InvoicePaymentPicker(
-                    invoices = payableInvoices(list, payments),
+                    invoices = payableInvoices(list, payments, pendingPayments),
                     onDismiss = { showPaymentPicker = false },
                     onSelect = { option ->
                         showPaymentPicker = false

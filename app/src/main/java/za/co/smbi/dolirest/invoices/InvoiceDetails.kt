@@ -47,6 +47,9 @@ import za.co.smbi.dolirest.payments.paymentType
 import za.co.smbi.dolirest.payments.paymentTypeLabel
 import za.co.smbi.dolirest.payments.withPaymentRelations
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 private fun AmountLine(label: String, value: Double?, emphasize: Boolean = false) {
@@ -109,6 +112,8 @@ fun InvoiceDetails(
     var pendingReturnStageName by rememberSaveable(id) { mutableStateOf<String?>(null) }
     var returnNeedsReview by rememberSaveable(id) { mutableStateOf(false) }
     var returnProgressLoaded by rememberSaveable(id) { mutableStateOf(false) }
+    var hasPendingPayment by remember(id) { mutableStateOf(false) }
+    var pendingPayment by remember(id) { mutableStateOf<JSONObject?>(null) }
 
     LaunchedEffect(id) {
         val savedProgress = withContext(Dispatchers.IO) { cache.readInvoiceReturnProgress(id) }
@@ -170,6 +175,10 @@ fun InvoiceDetails(
             Triple(cachedInvoice, clients, allPayments) to
                 if (id.toLongOrNull()?.let { it > 0 } == true) cache.readInvoiceLines(id) else null
         }
+        pendingPayment = withContext(Dispatchers.IO) {
+            cache.readPendingPayments().firstOrNull { it.optString("invoice_id") == id }
+        }
+        hasPendingPayment = pendingPayment != null
         val (data, savedLines) = cached
         current = data.first
         lines = savedLines
@@ -492,12 +501,36 @@ fun InvoiceDetails(
                             Spacer(Modifier.width(8.dp))
                             Text(if (busy == "pdf") "Downloading..." else "Download")
                         }
-                        if (!isDraft && outstanding > 0) Button(onClick = { onAddPayment(current, outstanding) }, enabled = busy == null) {
+                        if (!isDraft && outstanding > 0 && !hasPendingPayment) Button(onClick = { onAddPayment(current, outstanding) }, enabled = busy == null) {
                             Icon(Icons.Outlined.Add, contentDescription = null, Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("Payment")
                         }
+                        if (!isDraft && hasPendingPayment) {
+                            pendingPayment?.let { pending ->
+                                val amount = pending.optString("amount").toDoubleOrNull()
+                                    ?.let { money(it) }
+                                val paymentDate = pending.optLong("payment_date")
+                                    .takeIf { it > 0L }
+                                    ?.let { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(it)) }
+                                val details = buildList {
+                                    amount?.let { add("Amount $it") }
+                                    paymentDate?.let { add("Date $it") }
+                                    pending.optString("type_label").takeIf { it.isNotBlank() }
+                                        ?.let { add("Type $it") }
+                                    pending.optString("account_label").takeIf { it.isNotBlank() }
+                                        ?.let { add("Bank $it") }
+                                    pending.optString("number").takeIf { it.isNotBlank() }
+                                        ?.let { add("Reference $it") }
+                                }.joinToString(" · ")
+                                Text(
+                                    "Payment saved for later${if (details.isNotEmpty()) ": $details" else ""}. It will be submitted automatically when the connection is restored.",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                         if (!loading && returnProgressLoaded && !returnNeedsReview && current.optString("type") != "2" &&
+                            !hasPendingPayment &&
                             (pendingReturnCreditNoteId != null ||
                                 (showReturnCreditButton && invoiceStatus(current) == "1" &&
                                     outstanding > 0.005 && lines?.isNotEmpty() == true))

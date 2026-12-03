@@ -101,15 +101,25 @@ fun PaymentForm(api: DolibarrApi, cache: OfflineCache, invoice: JSONObject, outs
     var error by remember { mutableStateOf<String?>(null) }
     var confirmDiscard by remember { mutableStateOf(false) }
     var duplicateConfirmation by remember { mutableStateOf<PendingPayment?>(null) }
-
+    var lowAmountConfirmation by remember { mutableStateOf<PendingPayment?>(null) }
+    var lowAmountConfirmed by remember { mutableStateOf(false) }
+    var lowAmountLater by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             val problems = mutableListOf<String>()
-            runCatching { types = rowsOf(api.get("setup/dictionary/payment_types")).filter { optionId(
-                it
-            ) != null } }
+            types = cache.readRows("payment_types").orEmpty().filter { optionId(it) != null }
+            accounts = cache.readRows("bankaccounts").orEmpty().filter { optionId(it) != null }
+            runCatching {
+                val fetched = rowsOf(api.get("setup/dictionary/payment_types")).filter { optionId(it) != null }
+                cache.replaceRows("payment_types", fetched)
+                types = fetched
+            }
                 .onFailure { problems += errorText(it as Exception) }
-            runCatching { accounts = rowsOf(api.get("bankaccounts")).filter { optionId(it) != null } }
+            runCatching {
+                val fetched = rowsOf(api.get("bankaccounts")).filter { optionId(it) != null }
+                cache.replaceRows("bankaccounts", fetched)
+                accounts = fetched
+            }
                 .onFailure { problems += errorText(it as Exception) }
             optionsError = problems.firstOrNull()
             val defaultType = prefs.getString("type", null)
@@ -129,6 +139,49 @@ fun PaymentForm(api: DolibarrApi, cache: OfflineCache, invoice: JSONObject, outs
         if (dirty) confirmDiscard = true else onClose()
     }
     BackHandler { close() }
+
+    fun pendingRow(pending: PendingPayment): JSONObject = JSONObject()
+        .put("invoice_id", invoice.optString("id"))
+        .put("invoice_ref", invoice.optString("ref"))
+        .put("customer_name", invoice.optString("thirdparty_name"))
+        .put("socid", invoice.optString("socid"))
+        .put("payment_date", pending.paymentDateMillis)
+        .put("due_date", pending.dueDateMillis)
+        .put(
+            "amount",
+            pending.payload.optJSONObject("arrayofamounts")
+                ?.optJSONObject(invoice.optString("id"))
+                ?.optString("amount")
+                .orEmpty()
+        )
+        .put("number", pending.payload.optString("num_payment"))
+        .put("type_id", pending.paymentTypeId)
+        .put("type_label", optionLabel(type ?: JSONObject()))
+        .put("account_id", pending.accountId)
+        .put("account_label", optionLabel(account ?: JSONObject()))
+        .put("payload", pending.payload.toString())
+
+    fun saveForLater(pending: PendingPayment) {
+        saving = true
+        scope.launch {
+            try {
+                val row = withContext(Dispatchers.IO) {
+                    if (pending.saveDefaults) prefs.edit {
+                        putString("type", pending.paymentTypeId)
+                        putString("account", pending.accountId)
+                    }
+                    pendingRow(pending)
+                }
+                cache.addPendingPayment(row)
+                onClose()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = errorText(e)
+                saving = false
+            }
+        }
+    }
 
     fun recordPayment(pending: PendingPayment) {
         saving = true
@@ -152,14 +205,25 @@ fun PaymentForm(api: DolibarrApi, cache: OfflineCache, invoice: JSONObject, outs
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = if (e is IOException) "Could not reach Dolibarr. Check your internet connection and try again." else errorText(e)
-                saving = false
+                if (e is IOException || (e is ApiException && (e.status == null || e.status!! >= 500))) {
+                    val row = withContext(Dispatchers.IO) {
+                        val saved = pendingRow(pending)
+                        cache.addPendingPayment(saved)
+                        saved
+                    }
+                    Log.w("DolirestHttp", "Payment saved for later after submission failure.", e)
+                    onClose()
+                } else {
+                    error = errorText(e)
+                    saving = false
+                }
             }
         }
     }
 
-    fun save() {
+    fun save(later: Boolean? = null) {
         submitted = true
+        if (later != null) lowAmountLater = later
         if (saving || validateAmount(amount, outstanding) != null || type == null || account == null ||
             date == null || isFutureDate(date!!) || dueDate == null || validatePaymentNumber(number) != null) return
         val payload = try {
@@ -180,6 +244,16 @@ fun PaymentForm(api: DolibarrApi, cache: OfflineCache, invoice: JSONObject, outs
             accountId = optionId(account)!!,
             saveDefaults = saveDefaults,
         )
+        if (amount.trim().toDouble() < 100.0 && !lowAmountConfirmed) {
+            lowAmountConfirmation = pending
+            return
+        }
+        lowAmountConfirmed = false
+        if (lowAmountLater) {
+            lowAmountLater = false
+            saveForLater(pending)
+            return
+        }
         saving = true
         error = null
         scope.launch {
@@ -204,9 +278,16 @@ fun PaymentForm(api: DolibarrApi, cache: OfflineCache, invoice: JSONObject, outs
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = if (e is IOException) "Could not check for duplicate payments while offline. No payment was submitted."
-                    else "Could not check for duplicate payments. No payment was submitted. ${errorText(e)}"
-                saving = false
+                if (e is IOException || (e is ApiException && (e.status == null || e.status!! >= 500))) {
+                    withContext(Dispatchers.IO) {
+                        cache.addPendingPayment(pendingRow(pending))
+                    }
+                    Log.w("DolirestHttp", "Payment saved for later after duplicate check failure.", e)
+                    onClose()
+                } else {
+                    error = "Could not check for duplicate payments. No payment was submitted. ${errorText(e)}"
+                    saving = false
+                }
             }
         }
     }
@@ -357,6 +438,22 @@ fun PaymentForm(api: DolibarrApi, cache: OfflineCache, invoice: JSONObject, outs
         confirmButton = { TextButton(onClick = { confirmDiscard = false; onClose() }) { Text("Discard") } },
         dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") } },
     )
+
+    lowAmountConfirmation?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { lowAmountConfirmation = null; lowAmountLater = false },
+            title = { Text("Confirm small payment") },
+            text = { Text("The payment amount is less than 100. Do you want to continue?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    lowAmountConfirmation = null
+                    lowAmountConfirmed = true
+                    save()
+                }) { Text("Confirm") }
+            },
+            dismissButton = { TextButton(onClick = { lowAmountConfirmation = null; lowAmountLater = false }) { Text("Cancel") } },
+        )
+    }
 
     duplicateConfirmation?.let { pending ->
         AlertDialog(

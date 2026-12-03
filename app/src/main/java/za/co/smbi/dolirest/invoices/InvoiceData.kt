@@ -111,12 +111,18 @@ fun invoiceOutstanding(invoice: JSONObject, payments: List<JSONObject>): Double 
 
 data class PayableInvoice(val invoice: JSONObject, val outstanding: Double)
 
-fun payableInvoices(invoices: List<JSONObject>, payments: List<JSONObject>): List<PayableInvoice> =
-    invoices.mapNotNull { invoice ->
-        if (invoiceStatus(invoice) != "1") return@mapNotNull null
+fun payableInvoices(
+    invoices: List<JSONObject>,
+    payments: List<JSONObject>,
+    pendingPayments: List<JSONObject> = emptyList(),
+): List<PayableInvoice> {
+    val pendingInvoiceIds = pendingPayments.map { it.optString("invoice_id") }.toSet()
+    return invoices.mapNotNull { invoice ->
+        if (invoiceStatus(invoice) != "1" || invoice.optString("id") in pendingInvoiceIds) return@mapNotNull null
         val outstanding = invoiceOutstanding(invoice, payments)
         if (outstanding <= 0.005) null else PayableInvoice(invoice, outstanding)
     }
+}
 
 private fun formatDate(millis: Long?): String =
     millis?.let { SimpleDateFormat("dd/MM/yyyy", Locale.US).format(Date(it)) } ?: ""
