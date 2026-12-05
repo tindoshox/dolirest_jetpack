@@ -125,14 +125,16 @@ fun Reports(cache: OfflineCache, api: DolibarrApi, onMessage: (String) -> Unit) 
 
     val current = report
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Dropdown(
+        SearchableDropdown(
             "Report",
             Icons.Outlined.PictureAsPdf,
             ReportDefinition.all,
-            current ?: ReportDefinition.all.first(),
+            current,
             { it.name },
             Modifier.fillMaxWidth(),
-            placeholder = if (current == null) "Select a report" else null
+            placeholder = "Select a report",
+            enabled = !loading,
+            error = null,
         ) {
             report = it; groupId = null; fromPeriod = null; toPeriod = null; submitted = false
         }
@@ -240,7 +242,20 @@ private fun <T> SearchableDropdown(
         val q = query.trim().lowercase()
         if (q.isEmpty()) options else options.filter { text(it).lowercase().contains(q) }
     }
-    ExposedDropdownMenuBox(expanded && enabled, { expanded = it }, modifier) {
+    ExposedDropdownMenuBox(
+        expanded && enabled,
+        {
+            expanded = it
+            if (it) {
+                query = ""
+                editing = true
+            } else {
+                editing = false
+                query = ""
+            }
+        },
+        modifier,
+    ) {
         OutlinedTextField(
             if (editing) query else selected?.let(text) ?: "",
             { query = it; editing = true; expanded = true },

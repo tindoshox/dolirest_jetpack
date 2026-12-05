@@ -6,7 +6,6 @@ import org.junit.Test
 import za.co.smbi.dolirest.invoices.defaultOption
 import za.co.smbi.dolirest.invoices.CreditReturnException
 import za.co.smbi.dolirest.invoices.CreditReturnStage
-import za.co.smbi.dolirest.invoices.creditNotePayload
 import za.co.smbi.dolirest.invoices.invoiceDocumentPath
 import za.co.smbi.dolirest.invoices.optionChoices
 import za.co.smbi.dolirest.invoices.optionId

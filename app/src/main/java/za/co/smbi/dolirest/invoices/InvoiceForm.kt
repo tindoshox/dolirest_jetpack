@@ -34,7 +34,6 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
-import kotlin.collections.plus
 
 enum class InvoiceOutcome { Validated, DraftSaved, DraftNeedsRefresh }
 

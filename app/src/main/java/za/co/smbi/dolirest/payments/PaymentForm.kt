@@ -55,7 +55,6 @@ import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.collections.plusAssign
 import androidx.core.content.edit
 
 private fun rowsOf(data: Any): List<JSONObject> = when (data) {

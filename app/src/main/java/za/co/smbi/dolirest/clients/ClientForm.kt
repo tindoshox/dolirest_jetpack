@@ -23,7 +23,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import za.co.smbi.dolirest.workspace.DolibarrApi
 import za.co.smbi.dolirest.workspace.OfflineCache
-import za.co.smbi.dolirest.workspace.ApiException
 import za.co.smbi.dolirest.workspace.activeThirdParty
 import za.co.smbi.dolirest.settings.applyCase
 import za.co.smbi.dolirest.revealOnFocus
