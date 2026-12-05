@@ -33,6 +33,59 @@ class InvoiceDataTest {
         ).map { it.getString("ref") })
     }
 
+    @Test fun searchesClientAddressTownAndPhone() {
+        val named = _root_ide_package_.za.co.smbi.dolirest.invoices.withCustomerNames(
+            listOf(JSONObject("""{"id":"1","ref":"FA-001","socid":"5","status":"1"}""")),
+            listOf(JSONObject("""{"id":"5","name":"Acme","address":"12 Main Street","town":"Paris","phone":"555-1234"}""")),
+        )
+        val open = _root_ide_package_.za.co.smbi.dolirest.invoices.InvoiceFilter.Open
+        listOf("main street", "paris", "555-1234").forEach { query ->
+            assertEquals(
+                listOf("FA-001"),
+                _root_ide_package_.za.co.smbi.dolirest.invoices.filterInvoices(named, query, open)
+                    .map { it.getString("ref") },
+            )
+        }
+    }
+
+    @Test fun sortsByDueDateInvoiceDateAndClientName() {
+        val rows = listOf(
+            JSONObject("""{"ref":"A","status":"1","date_lim_reglement":"300","date":"100","thirdparty_name":"Zeta"}"""),
+            JSONObject("""{"ref":"B","status":"1","date_lim_reglement":"100","date":"300","thirdparty_name":"Acme"}"""),
+            JSONObject("""{"ref":"C","status":"1","date_lim_reglement":"200","date":"200","thirdparty_name":"Middle"}"""),
+        )
+        val filter = _root_ide_package_.za.co.smbi.dolirest.invoices.InvoiceFilter.All
+        assertEquals(
+            listOf("B", "C", "A"),
+            _root_ide_package_.za.co.smbi.dolirest.invoices.filterInvoices(
+                rows, "", filter,
+                sort = _root_ide_package_.za.co.smbi.dolirest.invoices.InvoiceSort.DueDate
+            ).map { it.getString("ref") },
+        )
+        assertEquals(
+            listOf("A", "C", "B"),
+            _root_ide_package_.za.co.smbi.dolirest.invoices.filterInvoices(
+                rows, "", filter,
+                sort = _root_ide_package_.za.co.smbi.dolirest.invoices.InvoiceSort.InvoiceDate
+            ).map { it.getString("ref") },
+        )
+        assertEquals(
+            listOf("B", "C", "A"),
+            _root_ide_package_.za.co.smbi.dolirest.invoices.filterInvoices(
+                rows, "", filter,
+                sort = _root_ide_package_.za.co.smbi.dolirest.invoices.InvoiceSort.ClientName
+            ).map { it.getString("ref") },
+        )
+        assertEquals(
+            listOf("A", "C", "B"),
+            _root_ide_package_.za.co.smbi.dolirest.invoices.filterInvoices(
+                rows, "", filter,
+                sort = _root_ide_package_.za.co.smbi.dolirest.invoices.InvoiceSort.DueDate,
+                ascending = false,
+            ).map { it.getString("ref") },
+        )
+    }
+
     @Test fun filtersOpenInvoicesByExactLocalDueDayAndAllowsClearing() {
         fun date(day: Int, hour: Int) = Calendar.getInstance().apply {
             clear(); set(2026, Calendar.NOVEMBER, day, hour, 0)
@@ -56,7 +109,7 @@ class InvoiceDataTest {
             _root_ide_package_.za.co.smbi.dolirest.invoices.InvoiceFilter.Open,
             date(3, 12)
         ).map { it.getString("ref") })
-        assertEquals(listOf("A", "B", "C", "D"), _root_ide_package_.za.co.smbi.dolirest.invoices.filterInvoices(
+        assertEquals(listOf("A", "C", "B", "D"), _root_ide_package_.za.co.smbi.dolirest.invoices.filterInvoices(
             rows,
             "",
             _root_ide_package_.za.co.smbi.dolirest.invoices.InvoiceFilter.Open

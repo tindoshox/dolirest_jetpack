@@ -18,6 +18,12 @@ private fun JSONObject.txt(vararg keys: String): String =
 
 enum class InvoiceFilter(val label: String) { Open("Open"), Paid("Paid"), Draft("Draft"), All("All") }
 
+enum class InvoiceSort(val label: String) {
+    DueDate("Due date"),
+    InvoiceDate("Invoice Date"),
+    ClientName("Client Name"),
+}
+
 /** Adds the client's name, address and town to each invoice, like the original repository does. */
 fun withCustomerNames(invoices: List<JSONObject>, clients: List<JSONObject>): List<JSONObject> {
     val byId = clients.associateBy { it.txt("id") }
@@ -27,6 +33,7 @@ fun withCustomerNames(invoices: List<JSONObject>, clients: List<JSONObject>): Li
             put("thirdparty_name", client.txt("name", "nom"))
             put("thirdparty_address", client.txt("address"))
             put("thirdparty_town", client.txt("town", "city"))
+            put("thirdparty_phone", client.txt("phone", "tel", "phone_mobile", "mobile", "mobile_phone"))
         }
     }
 }
@@ -38,6 +45,10 @@ internal fun invoiceDueMillis(row: JSONObject): Long? =
         "duedate"
     ).firstNotNullOfOrNull { toMillis(row.opt(it)) }
 
+private fun invoiceDateMillis(row: JSONObject): Long? =
+    sequenceOf("date", "date_creation", "datec")
+        .firstNotNullOfOrNull { toMillis(row.opt(it)) }
+
 private fun sameLocalDay(first: Long, second: Long): Boolean {
     val a = Calendar.getInstance().apply { timeInMillis = first }
     val b = Calendar.getInstance().apply { timeInMillis = second }
@@ -45,11 +56,26 @@ private fun sameLocalDay(first: Long, second: Long): Boolean {
         a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
 }
 
-fun filterInvoices(rows: List<JSONObject>, search: String, filter: InvoiceFilter, dueDate: Long? = null): List<JSONObject> {
+fun filterInvoices(
+    rows: List<JSONObject>,
+    search: String,
+    filter: InvoiceFilter,
+    dueDate: Long? = null,
+    sort: InvoiceSort = InvoiceSort.DueDate,
+    ascending: Boolean = true,
+): List<JSONObject> {
     val query = search.trim().lowercase()
-    return rows.filter { row ->
+    val filtered = rows.filter { row ->
         val reference = row.txt("ref").lowercase()
         val customer = row.txt("thirdparty_name", "socid").lowercase()
+        val searchable = listOf(
+            reference,
+            customer,
+            row.txt("thirdparty_address", "address").lowercase(),
+            row.txt("thirdparty_town", "town", "city").lowercase(),
+            row.txt("thirdparty_phone", "thirdparty_mobile", "phone", "tel", "phone_mobile", "mobile", "mobile_phone")
+                .lowercase(),
+        )
         val status = invoiceStatus(row)
         val statusOk = when (filter) {
             InvoiceFilter.All -> true
@@ -59,8 +85,30 @@ fun filterInvoices(rows: List<JSONObject>, search: String, filter: InvoiceFilter
         }
         val dueOk = filter != InvoiceFilter.Open || dueDate == null ||
             invoiceDueMillis(row)?.let { sameLocalDay(it, dueDate) } == true
-        statusOk && dueOk && (reference.contains(query) || customer.contains(query))
+        statusOk && dueOk && (query.isEmpty() || searchable.any { it.contains(query) })
     }
+    return when (sort) {
+        InvoiceSort.DueDate -> filtered.sortedWith { first, second ->
+            compareNullable(invoiceDueMillis(first), invoiceDueMillis(second), ascending)
+        }
+        InvoiceSort.InvoiceDate -> filtered.sortedWith { first, second ->
+            compareNullable(invoiceDateMillis(first), invoiceDateMillis(second), ascending)
+        }
+        InvoiceSort.ClientName -> filtered.sortedWith { first, second ->
+            compareNullable(
+                first.txt("thirdparty_name", "socid").lowercase().takeIf { it.isNotBlank() },
+                second.txt("thirdparty_name", "socid").lowercase().takeIf { it.isNotBlank() },
+                ascending,
+            )
+        }
+    }
+}
+
+private fun <T : Comparable<T>> compareNullable(first: T?, second: T?, ascending: Boolean): Int {
+    if (first == null) return if (second == null) 0 else 1
+    if (second == null) return -1
+    val comparison = first.compareTo(second).compareTo(0)
+    return if (ascending) comparison else -comparison
 }
 
 fun invoiceBadgeStatus(row: JSONObject): String =

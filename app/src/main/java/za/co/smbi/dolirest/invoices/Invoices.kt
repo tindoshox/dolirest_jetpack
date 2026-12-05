@@ -3,6 +3,8 @@ package za.co.smbi.dolirest.invoices
 import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -11,9 +13,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
@@ -36,6 +43,7 @@ import za.co.smbi.dolirest.workspace.SyncService
 import za.co.smbi.dolirest.settings.applyCase
 import za.co.smbi.dolirest.dashboard.invoiceStatus
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InvoiceList(cache: OfflineCache, api: DolibarrApi, showProduct: Boolean, refresh: Int, syncing: Boolean,
                 onRefresh: () -> Unit, onAdd: () -> Unit, onMessage: (String) -> Unit, onOpen: (JSONObject) -> Unit) {
@@ -43,8 +51,11 @@ fun InvoiceList(cache: OfflineCache, api: DolibarrApi, showProduct: Boolean, ref
     var loading by remember { mutableStateOf(true) }
     var search by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(InvoiceFilter.Open) }
+    var sort by rememberSaveable { mutableStateOf(InvoiceSort.DueDate) }
+    var sortAscending by rememberSaveable { mutableStateOf(true) }
     var dueDate by rememberSaveable { mutableStateOf<Long?>(null) }
     var showDuePicker by remember { mutableStateOf(false) }
+    var showSortMenu by remember { mutableStateOf(false) }
     var lineErrorReported by remember(refresh) { mutableStateOf(false) }
     LaunchedEffect(cache, refresh) {
         rows = withContext(Dispatchers.IO) {
@@ -55,12 +66,14 @@ fun InvoiceList(cache: OfflineCache, api: DolibarrApi, showProduct: Boolean, ref
         }
         loading = false
     }
-    val visible = remember(rows, search, filter, dueDate) {
+    val visible = remember(rows, search, filter, dueDate, sort, sortAscending) {
         filterInvoices(
             rows,
             search,
             filter,
-            dueDate
+            dueDate,
+            sort,
+            sortAscending,
         )
     }
 
@@ -69,7 +82,7 @@ fun InvoiceList(cache: OfflineCache, api: DolibarrApi, showProduct: Boolean, ref
         Column(Modifier.fillMaxSize()) {
             val searchField: @Composable (Modifier) -> Unit = { m ->
                 OutlinedTextField(search, { search = applyCase(it) }, m, singleLine = true,
-                    placeholder = { Text("Search invoice or customer") },
+                    placeholder = { Text("Num, name, address, town, phone") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     trailingIcon = {
                         if (search.isNotEmpty()) IconButton(onClick = { search = "" }) {
@@ -94,14 +107,66 @@ fun InvoiceList(cache: OfflineCache, api: DolibarrApi, showProduct: Boolean, ref
             } else Column(Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 searchField(Modifier.fillMaxWidth()); selector(Modifier.fillMaxWidth())
             }
-            if (filter == InvoiceFilter.Open) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (filter == InvoiceFilter.Open) {
                     OutlinedButton(onClick = { showDuePicker = true }) {
                         Text(dueDate?.let { "Due: ${formatDate(it)}" } ?: "Filter by due date")
                     }
                     if (dueDate != null) {
                         TextButton(onClick = { dueDate = null }) { Text("Clear") }
+                    }
+                }
+                Box {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(
+                            onClick = { showSortMenu = true },
+                            shape = RoundedCornerShape(
+                                topStart = 50.dp,
+                                bottomStart = 50.dp,
+                                topEnd = 0.dp,
+                                bottomEnd = 0.dp,
+                            ),
+                            contentPadding = PaddingValues(start = 12.dp, end = 8.dp),
+                        ) {
+                            Text("Sort: ${sort.label}", maxLines = 1)
+                            Spacer(Modifier.width(4.dp))
+                            Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, Modifier.size(18.dp))
+                        }
+                        OutlinedButton(
+                            onClick = { sortAscending = !sortAscending },
+                            modifier = Modifier.offset(x = (-1).dp).width(48.dp),
+                            shape = RoundedCornerShape(
+                                topStart = 0.dp,
+                                bottomStart = 0.dp,
+                                topEnd = 50.dp,
+                                bottomEnd = 50.dp,
+                            ),
+                            contentPadding = PaddingValues(0.dp),
+                        ) {
+                            Icon(
+                                if (sortAscending) Icons.Outlined.ArrowUpward else Icons.Outlined.ArrowDownward,
+                                contentDescription = if (sortAscending) "Sort ascending" else "Sort descending",
+                                Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
+                        InvoiceSort.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(option.label) },
+                                leadingIcon = {
+                                    if (sort == option) Icon(Icons.Outlined.Check, contentDescription = null)
+                                },
+                                onClick = {
+                                    sort = option
+                                    showSortMenu = false
+                                },
+                            )
+                        }
                     }
                 }
             }

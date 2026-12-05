@@ -72,12 +72,14 @@ fun ClientList(cache: OfflineCache, refresh: Int, refreshing: Boolean, showState
         loading = false
     }
     val allStates = remember(states) { listOf(StateOption("", "All states")) + states }
-    val visible = remember(rows, search, stateId, party) {
+    val hasNonCustomerClients = remember(rows) { rows.any { isSupplier(it) } }
+    val appliedParty = if (hasNonCustomerClients) party else PartyFilter.Customers
+    val visible = remember(rows, search, stateId, appliedParty) {
         filterClients(
             rows,
             search,
             stateId,
-            party
+            appliedParty
         )
     }
 
@@ -99,13 +101,23 @@ fun ClientList(cache: OfflineCache, refresh: Int, refreshing: Boolean, showState
                 Dropdown("Filter by state or province", Icons.Outlined.LocationOn, allStates,
                     allStates.firstOrNull { it.id == stateId } ?: allStates.first(), { it.label }, m) { stateId = it.id }
             }
-            val partyDropdown: @Composable (Modifier) -> Unit = { m ->
-                Dropdown("Show", Icons.Outlined.Groups, PartyFilter.entries, party, { it.label }, m) { party = it }
+            val partySelector: @Composable (Modifier) -> Unit = { m ->
+                SingleChoiceSegmentedButtonRow(m) {
+                    PartyFilter.entries.forEachIndexed { index, option ->
+                        SegmentedButton(
+                            selected = party == option,
+                            onClick = { party = option },
+                            shape = SegmentedButtonDefaults.itemShape(index, PartyFilter.entries.size),
+                        ) { Text(option.label, maxLines = 1) }
+                    }
+                }
             }
             if (wide) Row(Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                searchField(Modifier.weight(1f)); if(showStateFilter) stateDropdown(Modifier.width(240.dp)); partyDropdown(Modifier.width(190.dp))
+                searchField(Modifier.weight(1f)); if(showStateFilter) stateDropdown(Modifier.width(240.dp))
+                if (hasNonCustomerClients) partySelector(Modifier.width(360.dp))
             } else Column(Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                searchField(Modifier.fillMaxWidth()); if(showStateFilter) stateDropdown(Modifier.fillMaxWidth()); partyDropdown(Modifier.fillMaxWidth())
+                searchField(Modifier.fillMaxWidth()); if(showStateFilter) stateDropdown(Modifier.fillMaxWidth())
+                if (hasNonCustomerClients) partySelector(Modifier.fillMaxWidth())
             }
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
             when {
