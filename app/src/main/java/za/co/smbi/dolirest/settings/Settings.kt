@@ -23,6 +23,10 @@ class AppSettings(context: Context) {
 
     var showStateFilter by mutableStateOf(prefs.getBoolean("show_state_filter", false))
         private set
+    var automaticUpdateChecks by mutableStateOf(prefs.getBoolean("automatic_update_checks", true))
+        private set
+    var automaticUpdateDownloads by mutableStateOf(prefs.getBoolean("automatic_update_downloads", true))
+        private set
 
     init { UppercaseSetting.enabled = uppercase }
 
@@ -66,6 +70,17 @@ class AppSettings(context: Context) {
                 value
             )
         }
+
+    }
+
+    fun updateAutomaticUpdateChecks(value: Boolean) {
+        automaticUpdateChecks = value
+        prefs.edit { putBoolean("automatic_update_checks", value) }
+    }
+
+    fun updateAutomaticUpdateDownloads(value: Boolean) {
+        automaticUpdateDownloads = value
+        prefs.edit { putBoolean("automatic_update_downloads", value) }
     }
 
     /** Restores defaults, as the original does on logout. */
@@ -76,6 +91,8 @@ class AppSettings(context: Context) {
         biometric = false
         showInvoiceProduct = false
         showReturnCreditButton = false
+        automaticUpdateChecks = true
+        automaticUpdateDownloads = true
         UppercaseSetting.enabled = false
     }
 }

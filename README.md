@@ -1,6 +1,6 @@
-# Dolirest for Android 2.0
+# Dolirest for Android 2.01
 
-Dolirest 2.0 is a major native Jetpack Compose rewrite of the Flutter app and a client for **Dolibarr ERP/CRM**.
+Dolirest 2.01 is a major native Jetpack Compose rewrite of the Flutter app and a client for **Dolibarr ERP/CRM**.
 It keeps the original look, logo and behaviour while using native Android screens and offline-first data handling.
 
 ## Features
@@ -45,6 +45,8 @@ It keeps the original look, logo and behaviour while using native Android screen
 - On startup, the app checks the latest public GitHub Release and offers to download and install its
   `.apk` asset. Release APKs must use the same signing key as the installed app; Android may require
   enabling installation from this source in system settings.
+- Settings allow users to check for updates manually, disable automatic checks, and disable automatic
+  downloads. Update and downloaded-update notifications include actions to download or install.
 
 ## Source layout
 

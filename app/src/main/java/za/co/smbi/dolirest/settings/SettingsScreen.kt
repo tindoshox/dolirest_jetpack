@@ -25,6 +25,7 @@ fun SettingsScreen(
     onClose: () -> Unit,
     onEnableBiometric: () -> Unit,
     onAbout: () -> Unit,
+    onCheckForUpdates: () -> Unit,
     onLogout: () -> Unit,
 ) {
     Scaffold(
@@ -53,7 +54,14 @@ fun SettingsScreen(
             SettingsToggle("Fingerprint / Face unlock", Icons.Outlined.Fingerprint, settings.biometric) { enabled ->
                 if (enabled) onEnableBiometric() else settings.updateBiometric(false)
             }
+            SettingsToggle("Check for updates automatically", Icons.Outlined.Refresh, settings.automaticUpdateChecks, settings::updateAutomaticUpdateChecks)
+            SettingsToggle("Download updates automatically", Icons.Outlined.Download, settings.automaticUpdateDownloads, settings::updateAutomaticUpdateDownloads)
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            ListItem(
+                headlineContent = { Text("Check for updates now") },
+                leadingContent = { Icon(Icons.Outlined.SystemUpdate, contentDescription = null) },
+                modifier = Modifier.clickable(onClick = onCheckForUpdates),
+            )
             ListItem(
                 headlineContent = { Text("About Dolirest") },
                 leadingContent = { Icon(Icons.Outlined.Info, contentDescription = null) },

@@ -125,6 +125,7 @@ fun DolirestApp(settings: AppSettings) {
     var availableUpdate by remember { mutableStateOf<AppUpdate?>(null) }
     var updateBusy by remember { mutableStateOf(false) }
     var updateError by remember { mutableStateOf<String?>(null) }
+    var downloadedUpdate by remember { mutableStateOf<DownloadedUpdate?>(null) }
     val cache = remember(credentials) { OfflineCache(context) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -140,7 +141,19 @@ fun DolirestApp(settings: AppSettings) {
     }
 
     LaunchedEffect(Unit) {
-        availableUpdate = runCatching { UpdateManager.checkForUpdate() }.getOrNull()
+        if (settings.automaticUpdateChecks) {
+            val update = runCatching { UpdateManager.checkForUpdate() }.getOrNull()
+            if (update != null) {
+                availableUpdate = update
+                if (settings.automaticUpdateDownloads) {
+                    updateBusy = true
+                    runCatching { UpdateManager.download(context, update) }
+                        .onSuccess { downloadedUpdate = DownloadedUpdate(update, it); availableUpdate = null }
+                        .onFailure { updateError = "Update download failed. ${it.message ?: "Try again later."}" }
+                    updateBusy = false
+                }
+            }
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -237,48 +250,78 @@ fun DolirestApp(settings: AppSettings) {
             else -> {
                 val workspaceCredentials = credentials!!
                 WorkspaceScreen(workspaceCredentials, settings, canBiometric, cache, locked, lockScreen,
+                    onCheckForUpdates = {
+                        updateError = null
+                        updateBusy = true
+                        updateScope.launch {
+                            try {
+                                availableUpdate = UpdateManager.checkForUpdate()
+                                if (availableUpdate == null) updateError = "Dolirest is up to date."
+                            } catch (error: Exception) {
+                                updateError = "Could not check for updates. ${error.message ?: "Try again later."}"
+                            } finally {
+                                updateBusy = false
+                            }
+                        }
+                    },
                     onLogout = ::reset, onUnauthorized = { if (credentials == workspaceCredentials) expire() })
             }
         }
 
-        if (ready && !locked && availableUpdate != null) {
-            val update = availableUpdate!!
+        if (ready && !locked && (availableUpdate != null || downloadedUpdate != null || updateError != null)) {
+            val update = availableUpdate ?: downloadedUpdate?.update
             AlertDialog(
-                onDismissRequest = { if (!updateBusy) availableUpdate = null },
-                title = { Text("Update available") },
+                onDismissRequest = {
+                    if (!updateBusy) {
+                        availableUpdate = null
+                        downloadedUpdate = null
+                        updateError = null
+                    }
+                },
+                title = { Text(if (downloadedUpdate != null) "Update downloaded" else "Update notification") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("${update.name} is ready to install.")
-                        if (update.notes.isNotBlank()) {
-                            Text(update.notes, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                        if (update != null) {
+                            Text("${update.name} is ready to install.")
+                            if (update.notes.isNotBlank()) {
+                                Text(update.notes, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                            }
                         }
-                        updateError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        updateError?.let { Text(it, color = if (it.contains("up to date")) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error) }
                     }
                 },
                 confirmButton = {
                     TextButton(
-                        enabled = !updateBusy,
+                        enabled = !updateBusy && update != null,
                         onClick = {
-                            if (!UpdateManager.canInstallPackages(context)) {
-                                UpdateManager.openInstallPermissionSettings(context)
-                            } else {
+                            val downloaded = downloadedUpdate
+                            if (downloaded != null) {
+                                if (!UpdateManager.canInstallPackages(context)) {
+                                    UpdateManager.openInstallPermissionSettings(context)
+                                } else {
+                                    UpdateManager.install(context, downloaded.apk)
+                                }
+                            } else if (update != null) {
                                 updateBusy = true
                                 updateError = null
                                 updateScope.launch {
                                     try {
-                                        UpdateManager.downloadAndInstall(context, update)
+                                        downloadedUpdate = DownloadedUpdate(update, UpdateManager.download(context, update))
+                                        availableUpdate = null
                                     } catch (error: Exception) {
-                                        updateError = "Could not install the update: ${error.message ?: "try again later"}"
-                                    } finally {
-                                        updateBusy = false
-                                    }
+                                        updateError = "Could not download the update: ${error.message ?: "try again later"}"
+                                    } finally { updateBusy = false }
                                 }
                             }
                         },
-                    ) { Text(if (updateBusy) "Downloading…" else "Update") }
+                    ) { Text(if (downloadedUpdate != null) "Install" else "Download") }
                 },
                 dismissButton = {
-                    TextButton(enabled = !updateBusy, onClick = { availableUpdate = null }) { Text("Later") }
+                    TextButton(enabled = !updateBusy, onClick = {
+                        availableUpdate = null
+                        downloadedUpdate = null
+                        updateError = null
+                    }) { Text(if (update != null && downloadedUpdate == null) "Later" else "Close") }
                 },
             )
         }
@@ -444,7 +487,8 @@ private fun BrandMark(size: Int) {
 @Composable
 private fun WorkspaceScreen(
     credentials: Credentials, settings: AppSettings, canBiometric: Boolean, cache: OfflineCache,
-    locked: Boolean, lockScreen: @Composable () -> Unit, onLogout: () -> Unit, onUnauthorized: () -> Unit,
+    locked: Boolean, lockScreen: @Composable () -> Unit, onCheckForUpdates: () -> Unit,
+    onLogout: () -> Unit, onUnauthorized: () -> Unit,
 ) {
     val currentUnauthorized by rememberUpdatedState(onUnauthorized)
     val api = remember(credentials) {
@@ -895,6 +939,7 @@ private fun WorkspaceScreen(
         snackbar,
         onClose = { showSettings = false },
         onEnableBiometric = ::enableBiometric,
+        onCheckForUpdates = onCheckForUpdates,
         onAbout = { about = true },
         onLogout = { confirmLogout = true })
     else if (paymentFor != null) PaymentForm(

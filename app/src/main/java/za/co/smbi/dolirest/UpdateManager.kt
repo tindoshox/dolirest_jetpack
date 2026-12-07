@@ -20,6 +20,8 @@ data class AppUpdate(
     val downloadUrl: String,
 )
 
+data class DownloadedUpdate(val update: AppUpdate, val apk: File)
+
 internal object UpdateManager {
     private const val latestReleaseUrl =
         "https://api.github.com/repos/tindoshox/dolirest_jetpack/releases/latest"
@@ -55,7 +57,7 @@ internal object UpdateManager {
         }
     }
 
-    suspend fun downloadAndInstall(context: Context, update: AppUpdate) {
+    suspend fun download(context: Context, update: AppUpdate): File {
         val apk = withContext(Dispatchers.IO) {
             val target = File(context.cacheDir, "dolirest-${update.version}.apk")
             val connection = (URL(update.downloadUrl).openConnection() as HttpURLConnection).apply {
@@ -77,6 +79,10 @@ internal object UpdateManager {
                 connection.disconnect()
             }
         }
+        return apk
+    }
+
+    fun install(context: Context, apk: File) {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apk)
         context.startActivity(
             Intent(Intent.ACTION_VIEW).apply {
