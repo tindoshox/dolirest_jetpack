@@ -42,6 +42,7 @@ import za.co.smbi.dolirest.StatusBadge
 import za.co.smbi.dolirest.workspace.SyncService
 import za.co.smbi.dolirest.settings.applyCase
 import za.co.smbi.dolirest.dashboard.invoiceStatus
+import za.co.smbi.dolirest.dashboard.isCreditNote
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -62,7 +63,7 @@ fun InvoiceList(cache: OfflineCache, api: DolibarrApi, showProduct: Boolean, ref
             withCustomerNames(
                 cache.readRows("invoices") ?: emptyList(),
                 cache.readRows("thirdparties") ?: emptyList()
-            )
+            ).filterNot(::isCreditNote)
         }
         loading = false
     }

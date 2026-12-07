@@ -3,6 +3,7 @@ package za.co.smbi.dolirest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import za.co.smbi.dolirest.dashboard.invoicesNewestFirst
 import java.util.Calendar
 
 class InvoiceDataTest {
@@ -31,6 +32,15 @@ class InvoiceDataTest {
             "",
             _root_ide_package_.za.co.smbi.dolirest.invoices.InvoiceFilter.Paid
         ).map { it.getString("ref") })
+    }
+
+    @Test fun creditNotesAreExcludedFromDashboardRecents() {
+        val invoices = listOf(
+            JSONObject("""{"ref":"FA-001","type":"1","date_creation":"2026-12-01"}"""),
+            JSONObject("""{"ref":"AV-001","type":"2","date_creation":"2026-12-02"}"""),
+        )
+
+        assertEquals(listOf("FA-001"), invoicesNewestFirst(invoices).map { it.getString("ref") })
     }
 
     @Test fun searchesClientAddressTownAndPhone() {
@@ -219,6 +229,11 @@ class InvoiceDetailsDataTest {
         assertEquals(15.0,
             _root_ide_package_.za.co.smbi.dolirest.invoices.invoiceOutstanding(
                 org.json.JSONObject("""{"id":"1","total_ttc":"50","totalpaid":"35"}"""), pay
+            ), 0.001)
+        assertEquals(0.0,
+            _root_ide_package_.za.co.smbi.dolirest.invoices.invoiceOutstanding(
+                org.json.JSONObject("""{"id":"1","total_ttc":"50","totalpaid":"20","totaldeposits":"10","totalcreditnotes":"20"}"""),
+                pay
             ), 0.001)
         org.junit.Assert.assertEquals(0.0,
             _root_ide_package_.za.co.smbi.dolirest.invoices.invoiceOutstanding(

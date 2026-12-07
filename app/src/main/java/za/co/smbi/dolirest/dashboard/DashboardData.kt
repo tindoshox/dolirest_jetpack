@@ -51,6 +51,8 @@ fun toMillis(value: Any?): Long? {
 
 fun invoiceStatus(row: JSONObject): String = row.text("status", "statut") ?: ""
 
+fun isCreditNote(row: JSONObject): Boolean = row.text("type") == "2"
+
 fun isOverdue(row: JSONObject, now: Long = System.currentTimeMillis()): Boolean {
     if (invoiceStatus(row) != "1") return false
     val due = row.text("date_lim_reglement", "date_limite")?.toLongOrNull() ?: return false
@@ -71,7 +73,7 @@ private fun invoiceCreationMillis(invoice: JSONObject): Long? =
     toMillis(invoice.opt("date_creation")) ?: toMillis(invoice.opt("datec"))
 
 fun invoicesNewestFirst(invoices: List<JSONObject>): List<JSONObject> =
-    invoices.withIndex().sortedWith(
+    invoices.filterNot(::isCreditNote).withIndex().sortedWith(
         compareBy(
             { invoiceCreationMillis(it.value) == null },
             { -(invoiceCreationMillis(it.value) ?: 0L) },

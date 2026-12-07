@@ -140,7 +140,11 @@ fun invoiceRemaining(row: JSONObject): String =
 
 fun invoiceTotalValue(row: JSONObject): Double = row.txt("total_ttc", "total").toDoubleOrNull() ?: 0.0
 
-fun invoicePaidValue(row: JSONObject): Double? = row.txt("totalpaid").toDoubleOrNull()?.takeIf { it.isFinite() }
+fun invoicePaidValue(row: JSONObject): Double? {
+    val amounts = listOf("totalpaid", "totaldeposits", "totalcreditnotes")
+        .mapNotNull { row.txt(it).toDoubleOrNull()?.takeIf { value -> value.isFinite() } }
+    return amounts.takeIf { it.isNotEmpty() }?.sum()
+}
 
 fun paymentsForInvoice(invoice: JSONObject, payments: List<JSONObject>): List<JSONObject> {
     val id = invoice.txt("id")

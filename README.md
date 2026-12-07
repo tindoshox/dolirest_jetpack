@@ -42,6 +42,9 @@ It keeps the original look, logo and behaviour while using native Android screen
   local data). Missing open-invoice lines are loaded as list items appear when online.
 - A 401/403 response from Dolibarr clears saved credentials and data and returns to the connect screen.
 - Every HTTP call is logged under the `DolirestHttp` Logcat tag (the API key is never logged).
+- On startup, the app checks the latest public GitHub Release and offers to download and install its
+  `.apk` asset. Release APKs must use the same signing key as the installed app; Android may require
+  enabling installation from this source in system settings.
 
 ## Source layout
 
@@ -57,3 +60,8 @@ not a Clean Architecture dependency boundary.
 Open this directory in Android Studio, or run `./gradlew :app:assembleDebug` with a suitable JDK and Android SDK.
 Run unit tests with `./gradlew :app:testDebugUnitTest`. To build and test together:
 `./gradlew --no-configuration-cache :app:testDebugUnitTest :app:assembleDebug`.
+
+## Releases
+
+Create a GitHub Release with a version tag such as `v2.1`, attach the signed release APK, and publish it.
+The app compares the tag with its installed version and uses the first `.apk` release asset for updates.

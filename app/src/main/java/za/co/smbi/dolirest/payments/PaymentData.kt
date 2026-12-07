@@ -171,14 +171,22 @@ internal fun invoicePaymentRows(data: Any, invoiceId: String, cached: List<JSONO
     return (0 until data.length()).mapNotNull { index ->
         val row = data.optJSONObject(index) ?: throw ApiException("Dolibarr returned an invalid invoice payment.")
         val type = row.txt("typeline")
-        if (type == "discount") return@mapNotNull null
-        if (type.isNotEmpty() && type != "payment") throw ApiException("Dolibarr returned an unknown invoice payment type.")
+        val normalizedType = type.lowercase(Locale.US).replace("_", "").replace("-", "")
+        val typeLabel = when (normalizedType) {
+            "payment" -> null
+            "creditnote" -> "Credit Note"
+            "discount" -> "Discount"
+            "deposit" -> "Deposit"
+            "" -> null
+            else -> throw ApiException("Dolibarr returned an unknown invoice payment type.")
+        }
         if (paymentAmountValue(row) == null) throw ApiException("Dolibarr returned an invalid invoice payment amount.")
         val ref = row.txt("ref")
         val previous = byRef[ref]
         JSONObject(previous?.toString() ?: "{}").apply {
             row.keys().forEach { put(it, row.get(it)) }
             put("facid", invoiceId)
+            typeLabel?.let { put("type_label", it) }
         }
     }
 }

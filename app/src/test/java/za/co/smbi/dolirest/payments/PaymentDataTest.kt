@@ -152,7 +152,7 @@ class PaymentDataTest {
     }
 
     @Test
-    fun invoicePaymentsExcludeDiscountsAndPreserveCachedPaymentIds() {
+    fun invoicePaymentsIncludeCreditsAndDiscountsAndPreserveCachedPaymentIds() {
         val cached = listOf(
             JSONObject("""{"id":"42","facid":"1","ref":"PAY-1","socid":"8"}"""),
             JSONObject("""{"id":"43","facid":"2","ref":"PAY-2"}"""),
@@ -160,16 +160,21 @@ class PaymentDataTest {
         val response = JSONArray("""[
             {"typeline":"payment","ref":"PAY-1","amount":"12.50","num":"X","type":"CB"},
             {"typeline":"payment","ref":"PAY-3","amount":"5","num":"Y"},
-            {"typeline":"discount","ref":"CREDIT","amount":"99"}
+            {"typeline":"creditnote","ref":"CREDIT","amount":"99"},
+            {"typeline":"discount","ref":"DISCOUNT","amount":"4.50"},
+            {"typeline":"deposit","ref":"DEPOSIT","amount":"3"}
         ]""")
         val rows = invoicePaymentRows(response, "1", cached)
-        assertEquals(2, rows.size)
+        assertEquals(5, rows.size)
         assertEquals("42", rows[0].getString("id"))
         assertEquals("8", rows[0].getString("socid"))
         assertEquals("1", rows[1].getString("facid"))
         assertEquals("X", paymentNumber(rows[0]))
         assertEquals("CB", paymentType(rows[0]))
-        assertEquals(17.5, totalPaymentAmount(rows), 0.001)
+        assertEquals("Credit Note", paymentType(rows[2]))
+        assertEquals("Discount", paymentType(rows[3]))
+        assertEquals("Deposit", paymentType(rows[4]))
+        assertEquals(124.0, totalPaymentAmount(rows), 0.001)
     }
 
     @Test
