@@ -357,24 +357,26 @@ class OfflineCache(context: Context) {
 
 object SyncService {
     /** Re-fetches and caches one invoice, including its lines in the returned object. */
-    fun refreshInvoice(api: DolibarrApi, cache: OfflineCache, invoiceId: String): JSONObject {
-        val row = fetchInvoiceWithLines(api, cache, invoiceId)
-        cache.upsertRow("invoices", row)
+    fun refreshInvoice(api: DolibarrApi, cache: OfflineCache, invoiceId: String, supplier: Boolean = false): JSONObject {
+        val row = fetchInvoiceWithLines(api, cache, invoiceId, supplier)
+        cache.upsertRow(if (supplier) "supplierinvoices" else "invoices", row)
         return row
     }
 
     /** Fetches missing invoice lines without replacing the cached invoice summary. */
-    fun refreshInvoiceLines(api: DolibarrApi, cache: OfflineCache, invoiceId: String): List<JSONObject> {
-        val lines = fetchInvoiceWithLines(api, cache, invoiceId).getJSONArray("lines")
+    fun refreshInvoiceLines(api: DolibarrApi, cache: OfflineCache, invoiceId: String, supplier: Boolean = false): List<JSONObject> {
+        val lines = fetchInvoiceWithLines(api, cache, invoiceId, supplier).getJSONArray("lines")
         return List(lines.length()) { lines.getJSONObject(it) }
     }
 
-    private fun fetchInvoiceWithLines(api: DolibarrApi, cache: OfflineCache, invoiceId: String): JSONObject {
+    private fun fetchInvoiceWithLines(api: DolibarrApi, cache: OfflineCache, invoiceId: String, supplier: Boolean): JSONObject {
         require(invoiceId.toLongOrNull()?.let { it > 0 } == true) { "Invalid invoice id." }
-        val row = api.get("invoices/$invoiceId") as? JSONObject
+        val endpoint = if (supplier) "supplierinvoices" else "invoices"
+        val row = api.get("$endpoint/$invoiceId") as? JSONObject
             ?: throw ApiException("Dolibarr returned an unexpected invoice.")
         if (row.optString("id") != invoiceId) throw ApiException("Dolibarr returned a different invoice.")
         val lines = row.optJSONArray("lines") ?: throw ApiException("Dolibarr did not return invoice lines.")
+        if (supplier) row.put("invoice_source", "supplier")
         cache.replaceInvoiceLines(invoiceId, lines)
         return row
     }
@@ -399,7 +401,7 @@ object SyncService {
         onProgress(0, pending.size)
         pending.forEachIndexed { index, row ->
             checkActive()
-            fetchInvoiceWithLines(api, cache, row.optString("id"))
+            fetchInvoiceWithLines(api, cache, row.optString("id"), false)
             if (initial) cache.markInitialSyncComplete("lines_${row.optString("id")}")
             checkActive()
             onProgress(index + 1, pending.size)
@@ -410,19 +412,21 @@ object SyncService {
      * Fetches all invoices for one client (`thirdparty_ids`), caches them, and returns the one with [invoiceId].
      * The returned row still has its nested lines, which the cache drops.
      */
-    fun refreshClientInvoices(api: DolibarrApi, cache: OfflineCache, socid: String, invoiceId: String): JSONObject? {
+    fun refreshClientInvoices(api: DolibarrApi, cache: OfflineCache, socid: String, invoiceId: String, supplier: Boolean = false): JSONObject? {
         val rows = mutableListOf<JSONObject>()
         val session = cache.Session()
         try {
-            api.forEachPage("invoices", "&sortfield=t.rowid&sortorder=ASC&thirdparty_ids=$socid") { page ->
+            val endpoint = if (supplier) "supplierinvoices" else "invoices"
+            api.forEachPage(endpoint, "&sortfield=t.rowid&sortorder=ASC&thirdparty_ids=$socid") { page ->
                 for (i in 0 until page.length()) {
                     val row = page.getJSONObject(i)
+                    if (supplier) row.put("invoice_source", "supplier")
                     rows.add(row)
                     session.stageInvoiceLines(row)
                 }
             }
             session.publishInvoiceLines()
-            cache.upsertRows("invoices", rows)
+            cache.upsertRows(if (supplier) "supplierinvoices" else "invoices", rows)
         } finally {
             session.abort()
         }
@@ -438,11 +442,12 @@ object SyncService {
                 syncQuery(endpoint), emptyOnNotFound = endpoint == "thirdparties") { page ->
                 for (i in 0 until page.length()) {
                     val row = page.getJSONObject(i)
+                    if (endpoint == "supplierinvoices") row.put("invoice_source", "supplier")
                     rows.add(row)
-                    if (endpoint == "invoices") session.stageInvoiceLines(row)
+                    if (endpoint == "invoices" || endpoint == "supplierinvoices") session.stageInvoiceLines(row)
                 }
             }
-            session.publishInvoiceLines()
+            if (endpoint == "invoices" || endpoint == "supplierinvoices") session.publishInvoiceLines()
             cache.replaceRows(endpoint, rows)
         } finally {
             session.abort()
@@ -474,8 +479,19 @@ object SyncService {
             if (activeThirdParty(it)) cache.upsertRow("thirdparties", it)
             else cache.deleteRow("thirdparties", socid)
         }
+
         refreshClientInvoices(api, cache, socid, "")
+        if (cache.readModules()?.any { it in supplierInvoiceModules } == true) {
+            refreshClientInvoices(api, cache, socid, "", supplier = true)
+        }
         if (cache.readModules()?.any { it in moduleNames } == true) runCatching { refreshClientQuotations(api, cache, socid, "") }
+    }
+
+    fun refreshInvoiceLists(api: DolibarrApi, cache: OfflineCache) {
+        refreshEndpoint(api, cache, "invoices")
+        if (cache.readModules()?.any { it in supplierInvoiceModules } == true) {
+            refreshEndpoint(api, cache, "supplierinvoices")
+        }
     }
 
     /** Fetches and atomically publishes a complete calendar-month range. */
@@ -557,6 +573,7 @@ object SyncService {
     }
 
     val moduleNames = setOf("propal", "proposal", "proposals", "quotation", "quotations")
+    private val supplierInvoiceModules = setOf("supplier_invoice", "supplierinvoices", "fournisseur")
 
     private fun syncRecentPayments(api: DolibarrApi, cache: OfflineCache, onPage: (JSONArray) -> Unit) {
         val current = lastPaymentMonths().first()
@@ -597,6 +614,7 @@ object SyncService {
             val endpoints = buildList {
                 add("thirdparties" to "Clients")
                 add("invoices" to "Invoices")
+                if (modules.any { it in supplierInvoiceModules }) add("supplierinvoices" to "Supplier invoices")
                 add("paiements" to "Payments")
                 if (modules.any { it in moduleNames }) add("proposals" to "Quotations")
             }
@@ -652,6 +670,7 @@ object SyncService {
                 val checkpoint = when (endpoint) {
                     "paiements" -> "payments_${paymentMonth.year}_${paymentMonth.month}"
                     "invoices" -> "invoices_with_lines"
+                    "supplierinvoices" -> "supplier_invoices"
                     else -> endpoint
                 }
                 val available = if (endpoint == "paiements") {
@@ -677,14 +696,15 @@ object SyncService {
                         syncApi.forEachPage(endpoint,
                             syncQuery(endpoint), emptyOnNotFound = endpoint == "thirdparties") { page ->
                             pageProgress(page)
-                            if (endpoint == "invoices") {
+                            if (endpoint == "invoices" || endpoint == "supplierinvoices") {
                                 for (i in 0 until page.length()) {
-                                    session.stageInvoiceLines(page.getJSONObject(i))?.let(linesFromList::add)
+                                    val row = page.getJSONObject(i)
+                                    session.stageInvoiceLines(row)?.let(linesFromList::add)
                                 }
                             }
                             sink(page)
                         }
-                        if (endpoint == "invoices") session.publishInvoiceLines(initial)
+                        if (endpoint == "invoices" || endpoint == "supplierinvoices") session.publishInvoiceLines(initial)
                     }
                 }
                 if (initial) cache.markInitialSyncComplete(checkpoint)

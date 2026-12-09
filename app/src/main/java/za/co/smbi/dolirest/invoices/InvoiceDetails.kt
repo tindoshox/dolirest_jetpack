@@ -108,6 +108,7 @@ fun InvoiceDetails(
     var paymentTypes by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var paymentTypesError by remember { mutableStateOf(false) }
     val id = invoice.optString("id")
+    val supplier = isSupplierInvoice(invoice)
     var pendingReturnCreditNoteId by rememberSaveable(id) { mutableStateOf<String?>(null) }
     var pendingReturnStageName by rememberSaveable(id) { mutableStateOf<String?>(null) }
     var returnNeedsReview by rememberSaveable(id) { mutableStateOf(false) }
@@ -188,7 +189,7 @@ fun InvoiceDetails(
         )
         if (id.toLongOrNull()?.let { it > 0 } == true) {
             try {
-                val live = withContext(Dispatchers.IO) { SyncService.refreshInvoice(api, cache, id) }
+                val live = withContext(Dispatchers.IO) { SyncService.refreshInvoice(api, cache, id, supplier) }
                 val merged = JSONObject(data.first.toString()).also { copy -> live.keys().forEach { copy.put(it, live.get(it)) } }
                 val liveLines = live.getJSONArray("lines")
                 lines = List(liveLines.length()) { liveLines.getJSONObject(it) }
@@ -250,7 +251,7 @@ fun InvoiceDetails(
             try {
                 withContext(Dispatchers.IO) {
                     api.send("POST", "invoices/$id/validate", JSONObject().put("idwarehouse", warehouseId).put("notrigger", 0))
-                    runCatching { SyncService.refreshClientInvoices(api, cache, current.optString("socid"), id) }
+                    runCatching { SyncService.refreshClientInvoices(api, cache, current.optString("socid"), id, supplier) }
                 }
                 onMessage("Invoice validated successfully.")
                 onChanged()
@@ -290,7 +291,7 @@ fun InvoiceDetails(
             try {
                 withContext(Dispatchers.IO) {
                     api.send("POST", "invoices/$id/settopaid", JSONObject())
-                    runCatching { SyncService.refreshClientInvoices(api, cache, current.optString("socid"), id) }
+                    runCatching { SyncService.refreshClientInvoices(api, cache, current.optString("socid"), id, supplier) }
                 }
                 onMessage("Invoice marked as paid.")
                 onChanged()
@@ -341,7 +342,7 @@ fun InvoiceDetails(
             } catch (e: Exception) {
                 val refreshError = try {
                     withContext(Dispatchers.IO) {
-                        SyncService.refreshClientInvoices(api, cache, source.optString("socid"), id)
+                        SyncService.refreshClientInvoices(api, cache, source.optString("socid"), id, supplier)
                     }
                     null
                 } catch (refreshFailure: CancellationException) {
@@ -422,7 +423,7 @@ fun InvoiceDetails(
             }
             val refreshError = try {
                 withContext(Dispatchers.IO) {
-                    SyncService.refreshClientInvoices(api, cache, source.optString("socid"), id)
+                    SyncService.refreshClientInvoices(api, cache, source.optString("socid"), id, supplier)
                 }
                 null
             } catch (e: CancellationException) {

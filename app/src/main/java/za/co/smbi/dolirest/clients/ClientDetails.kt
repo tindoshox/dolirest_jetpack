@@ -146,10 +146,11 @@ fun ClientDetails(
     var states by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var countries by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var message by remember { mutableStateOf<String?>(null) }
-    val id = client.optString("id")
+    val id = clientField(client, "id", "rowid")
     var confirmDelete by remember { mutableStateOf(false) }
     val deleteScope = rememberCoroutineScope()
     var statementOpen by remember { mutableStateOf(false) }
+    val partyLabel = if (isSupplier(party)) "supplier" else "customer"
 
     LaunchedEffect(client, refresh) {
         withContext(Dispatchers.IO) {
@@ -158,7 +159,10 @@ fun ClientDetails(
                 fresh.keys().forEach { merged.put(it, fresh.get(it)) }
                 party = merged
             }
-            invoices = invoicesForClient(cache.readRows("invoices") ?: emptyList(), id)
+            val invoiceRows = cache.readRows(if (isSupplier(client)) "supplierinvoices" else "invoices") ?: emptyList()
+            invoices = invoicesForClient(invoiceRows, id).map { row ->
+                JSONObject(row.toString()).put("invoice_source", if (isSupplier(client)) "supplier" else "customer")
+            }
             quotations = invoicesForClient(cache.readRows("proposals") ?: emptyList(), id)
             states = cache.readRows("states") ?: emptyList()
             countries = cache.readRows("countries") ?: emptyList()
@@ -180,7 +184,7 @@ fun ClientDetails(
     }
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
-        title = { Text("Delete customer?") },
+        title = { Text("Delete $partyLabel?") },
         text = { Text("Delete ${clientDetailName(party)} from Dolibarr?") },
         confirmButton = {
             TextButton(onClick = {
@@ -290,7 +294,7 @@ fun ClientDetails(
                 Spacer(Modifier.height(20.dp))
                 SectionHeading("Quotations", "${quotations.size} associated")
                 Spacer(Modifier.height(8.dp))
-                if (quotations.isEmpty()) EmptyCard("No quotations are cached for this customer.")
+                if (quotations.isEmpty()) EmptyCard("No quotations are cached for this $partyLabel.")
                 else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     quotations.forEach { q ->
                         AssociatedRow(
@@ -303,7 +307,7 @@ fun ClientDetails(
             Spacer(Modifier.height(20.dp))
             SectionHeading("Invoices", "${invoices.size} associated")
             Spacer(Modifier.height(8.dp))
-            if (invoices.isEmpty()) EmptyCard("No invoices are cached for this customer.")
+            if (invoices.isEmpty()) EmptyCard("No invoices are cached for this $partyLabel.")
             else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 invoices.forEach { inv ->
                     AssociatedRow(

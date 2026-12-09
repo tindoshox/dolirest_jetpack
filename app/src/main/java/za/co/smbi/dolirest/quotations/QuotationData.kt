@@ -17,6 +17,12 @@ fun quotationStatus(row: JSONObject): String = row.txt("status", "statut")
 
 fun quotationTotal(row: JSONObject): Double = row.txt("total_ttc", "total").toDoubleOrNull() ?: 0.0
 
+fun quotationBelongsToSupplier(row: JSONObject, supplierIds: Set<String>): Boolean {
+    val relatedId = row.txt("socid", "fk_soc", "thirdparty_id", "fk_thirdparty", "thirdparty")
+    val normalized = relatedId.toLongOrNull()?.toString() ?: relatedId
+    return normalized in supplierIds
+}
+
 fun filterQuotations(rows: List<JSONObject>, search: String, filter: QuotationFilter): List<JSONObject> {
     val term = search.trim().lowercase()
     return rows.filter { row ->

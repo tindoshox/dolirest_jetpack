@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -16,6 +17,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -27,6 +29,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import za.co.smbi.dolirest.StatusBadge
 import za.co.smbi.dolirest.clients.quotationStatusLabel
+import za.co.smbi.dolirest.clients.isSupplier
 import za.co.smbi.dolirest.invoices.money
 import za.co.smbi.dolirest.invoices.withCustomerNames
 import za.co.smbi.dolirest.settings.applyCase
@@ -35,16 +38,24 @@ import za.co.smbi.dolirest.workspace.OfflineCache
 @Composable
 fun QuotationList(cache: OfflineCache, refresh: Int, refreshing: Boolean, onRefresh: () -> Unit, onAdd: () -> Unit, onOpen: (JSONObject) -> Unit) {
     var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var suppliersExist by remember { mutableStateOf(false) }
+    var supplierQuotations by rememberSaveable { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
-    var search by remember { mutableStateOf("") }
-    var filter by remember { mutableStateOf(QuotationFilter.All) }
-    LaunchedEffect(cache, refresh) {
+    var filter by rememberSaveable { mutableStateOf(QuotationFilter.All) }
+    var search by rememberSaveable { mutableStateOf("") }
+    val listState = rememberLazyListState()
+    LaunchedEffect(cache, refresh, supplierQuotations) {
         rows = withContext(Dispatchers.IO) {
+            val clients = cache.readRows("thirdparties") ?: emptyList()
+            val ids = clients.filter(::isSupplier).flatMap {
+                listOf(it.optString("id"), it.optString("rowid"))
+            }.filter { it.isNotBlank() }.map { it.toLongOrNull()?.toString() ?: it }.toSet()
+            suppliersExist = ids.isNotEmpty()
             sortQuotationsByDate(
                 withCustomerNames(
                     cache.readRows("proposals") ?: emptyList(),
                     cache.readRows("thirdparties") ?: emptyList()
-                )
+                ).filter { quotationBelongsToSupplier(it, ids) == supplierQuotations }
             )
         }
         loading = false
@@ -69,6 +80,20 @@ fun QuotationList(cache: OfflineCache, refresh: Int, refreshing: Boolean, onRefr
                             shape = SegmentedButtonDefaults.itemShape(index, QuotationFilter.entries.size)) { Text(option.label, maxLines = 1) }
                     }
                 }
+                if (suppliersExist) {
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        SegmentedButton(
+                            selected = !supplierQuotations,
+                            onClick = { supplierQuotations = false },
+                            shape = SegmentedButtonDefaults.itemShape(0, 2),
+                        ) { Text("Customer quotations") }
+                        SegmentedButton(
+                            selected = supplierQuotations,
+                            onClick = { supplierQuotations = true },
+                            shape = SegmentedButtonDefaults.itemShape(1, 2),
+                        ) { Text("Supplier quotations") }
+                    }
+                }
             }
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
                 when {
@@ -80,7 +105,7 @@ fun QuotationList(cache: OfflineCache, refresh: Int, refreshing: Boolean, onRefr
                         Text("No quotations found", fontWeight = FontWeight.Bold)
                         Text("Pull down to refresh.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    else -> LazyColumn(contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 88.dp),
+                    else -> LazyColumn(state = listState, contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 88.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
                         items(visible, key = { it.optString("id").ifEmpty { it.hashCode().toString() } }) { row ->
                             Card(Modifier.fillMaxWidth().clickable { onOpen(row) }, shape = RoundedCornerShape(20.dp),
@@ -94,7 +119,9 @@ fun QuotationList(cache: OfflineCache, refresh: Int, refreshing: Boolean, onRefr
                                     Column(Modifier.weight(1f)) {
                                         Text(row.optString("ref").ifBlank { "Quotation" }, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
                                         Spacer(Modifier.height(5.dp))
-                                        Text(row.optString("thirdparty_name").ifBlank { row.optString("socname").ifBlank { "Customer" } }, maxLines = 1,
+                                        Text(row.optString("thirdparty_name").ifBlank { row.optString("socname").ifBlank {
+                                            if (supplierQuotations) "Supplier" else "Customer"
+                                        } }, maxLines = 1,
                                             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }

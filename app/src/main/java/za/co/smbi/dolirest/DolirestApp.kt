@@ -25,6 +25,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -879,10 +881,9 @@ private fun WorkspaceScreen(
                                 syncing || refreshing,
                                 {
                                     scopedRefresh {
-                                        SyncService.refreshEndpoint(
+                                        SyncService.refreshInvoiceLists(
                                             api,
                                             cache,
-                                            "invoices"
                                         )
                                     }
                                 },
@@ -1316,7 +1317,8 @@ private fun Dashboard(
 private fun RecordList(cache: OfflineCache, tab: Tab, refresh: Int, onOpen: (JSONObject) -> Unit) {
     var rows by remember(tab) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var loading by remember(tab) { mutableStateOf(true) }
-    var search by remember(tab) { mutableStateOf("") }
+    var search by rememberSaveable(tab) { mutableStateOf("") }
+    val listState = rememberLazyListState()
     LaunchedEffect(cache, tab, refresh) {
         rows = withContext(Dispatchers.IO) { cache.readRows(tab.endpoint) } ?: emptyList()
         loading = false
@@ -1331,7 +1333,7 @@ private fun RecordList(cache: OfflineCache, tab: Tab, refresh: Int, onOpen: (JSO
                 recordSubtitle(tab, it).contains(search, ignoreCase = true) }
             if (visible.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("No ${tab.title.lowercase()} found")
-            } else LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            } else LazyColumn(state = listState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 items(visible) { row ->
                     Card(Modifier.fillMaxWidth().clickable { onOpen(row) }, shape = RoundedCornerShape(20.dp),

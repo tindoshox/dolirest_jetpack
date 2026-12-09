@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -43,12 +44,15 @@ import za.co.smbi.dolirest.workspace.SyncService
 import za.co.smbi.dolirest.settings.applyCase
 import za.co.smbi.dolirest.dashboard.invoiceStatus
 import za.co.smbi.dolirest.dashboard.isCreditNote
+import za.co.smbi.dolirest.clients.isSupplier
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InvoiceList(cache: OfflineCache, api: DolibarrApi, showProduct: Boolean, refresh: Int, syncing: Boolean,
                 onRefresh: () -> Unit, onAdd: () -> Unit, onMessage: (String) -> Unit, onOpen: (JSONObject) -> Unit) {
     var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var suppliersExist by remember { mutableStateOf(false) }
+    var supplierInvoices by rememberSaveable { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var search by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(InvoiceFilter.Open) }
@@ -58,12 +62,14 @@ fun InvoiceList(cache: OfflineCache, api: DolibarrApi, showProduct: Boolean, ref
     var showDuePicker by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var lineErrorReported by remember(refresh) { mutableStateOf(false) }
-    LaunchedEffect(cache, refresh) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(cache, refresh, supplierInvoices) {
         rows = withContext(Dispatchers.IO) {
-            withCustomerNames(
-                cache.readRows("invoices") ?: emptyList(),
-                cache.readRows("thirdparties") ?: emptyList()
-            ).filterNot(::isCreditNote)
+            val clients = cache.readRows("thirdparties") ?: emptyList()
+            suppliersExist = clients.any(::isSupplier)
+            val source = if (supplierInvoices) "supplierinvoices" else "invoices"
+            withCustomerNames(cache.readRows(source) ?: emptyList(), clients)
+                .filterNot(::isCreditNote)
         }
         loading = false
     }
@@ -83,7 +89,7 @@ fun InvoiceList(cache: OfflineCache, api: DolibarrApi, showProduct: Boolean, ref
         Column(Modifier.fillMaxSize()) {
             val searchField: @Composable (Modifier) -> Unit = { m ->
                 OutlinedTextField(search, { search = applyCase(it) }, m, singleLine = true,
-                    placeholder = { Text("Num, name, address, town, phone") },
+                    placeholder = { Text("#, name, address, town, phone") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     trailingIcon = {
                         if (search.isNotEmpty()) IconButton(onClick = { search = "" }) {
@@ -113,6 +119,20 @@ fun InvoiceList(cache: OfflineCache, api: DolibarrApi, showProduct: Boolean, ref
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (suppliersExist) {
+                    SingleChoiceSegmentedButtonRow {
+                        SegmentedButton(
+                            selected = !supplierInvoices,
+                            onClick = { supplierInvoices = false },
+                            shape = SegmentedButtonDefaults.itemShape(0, 2),
+                        ) { Text("Customer") }
+                        SegmentedButton(
+                            selected = supplierInvoices,
+                            onClick = { supplierInvoices = true },
+                            shape = SegmentedButtonDefaults.itemShape(1, 2),
+                        ) { Text("Supplier") }
+                    }
+                }
                 if (filter == InvoiceFilter.Open) {
                     OutlinedButton(onClick = { showDuePicker = true }) {
                         Text(dueDate?.let { "Due: ${formatDate(it)}" } ?: "Filter by due date")
@@ -182,7 +202,7 @@ fun InvoiceList(cache: OfflineCache, api: DolibarrApi, showProduct: Boolean, ref
                         Text(if (filter == InvoiceFilter.Open && dueDate != null) "Try a different due date or clear the filter."
                             else "Pull down to sync.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    else -> LazyColumn(contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 24.dp),
+                    else -> LazyColumn(state = listState, contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
                         items(visible, key = { it.optString("id").ifEmpty { it.hashCode().toString() } }) { row ->
                             InvoiceCard(row, cache, api, showProduct, refresh, onLineError = {
@@ -221,13 +241,14 @@ private fun InvoiceCard(row: JSONObject, cache: OfflineCache, api: DolibarrApi, 
     val due = formattedInvoiceDueDate(row)
     val address = invoiceClientAddress(row)
     val id = row.optString("id")
+    val supplier = isSupplierInvoice(row)
     val showOpenProduct = showProduct && invoiceStatus(row) == "1"
     var lines by remember(id, showOpenProduct, refresh) { mutableStateOf<List<JSONObject>?>(null) }
     LaunchedEffect(cache, api, id, showOpenProduct, refresh) {
         if (!showOpenProduct || id.toLongOrNull()?.let { it > 0 } != true) return@LaunchedEffect
         try {
             lines = withContext(Dispatchers.IO) {
-                cache.readInvoiceLines(id) ?: SyncService.refreshInvoiceLines(api, cache, id)
+                cache.readInvoiceLines(id) ?: SyncService.refreshInvoiceLines(api, cache, id, supplier)
             }
         } catch (e: CancellationException) {
             throw e

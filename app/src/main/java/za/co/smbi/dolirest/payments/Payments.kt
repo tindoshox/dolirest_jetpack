@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -66,6 +67,7 @@ fun PaymentList(
     var monthError by remember(selectedMonth) { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var monthRefresh by remember { mutableIntStateOf(0) }
+    val listState = rememberLazyListState()
     LaunchedEffect(cache, api, selectedMonth, retry, syncing) {
         monthLoading = true
         monthError = null
@@ -179,7 +181,7 @@ fun PaymentList(
                         Text(if (monthComplete) "No payments in ${paymentMonthLabel(selectedMonth)}" else "No saved payments for this month", fontWeight = FontWeight.Bold)
                         if (monthComplete) Text("Payments from ${paymentMonthLabel(selectedMonth)} will appear here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    else -> LazyColumn(contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 96.dp),
+                    else -> LazyColumn(state = listState, contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 96.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
                         items(visible, key = { it.optString("id").ifEmpty { it.hashCode().toString() } }) { row ->
                             PaymentCard(row)
@@ -213,6 +215,7 @@ fun PendingPayments(cache: OfflineCache, refresh: Int, onBack: () -> Unit) {
     var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var editing by remember { mutableStateOf<JSONObject?>(null) }
     var deleting by remember { mutableStateOf<JSONObject?>(null) }
+    val listState = rememberLazyListState()
     LaunchedEffect(cache, refresh) {
         rows = withContext(Dispatchers.IO) { cache.readPendingPayments() }
     }
@@ -230,7 +233,8 @@ fun PendingPayments(cache: OfflineCache, refresh: Int, onBack: () -> Unit) {
             }
         } else {
             LazyColumn(
-                Modifier.padding(padding).fillMaxSize(),
+                state = listState,
+                modifier = Modifier.padding(padding).fillMaxSize(),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {

@@ -1,11 +1,10 @@
-# Dolirest for Android 2.01
+# Dolirest for Android 2.02
 
-Dolirest 2.01 is a major native Jetpack Compose rewrite of the Flutter app and a client for **Dolibarr ERP/CRM**.
-It keeps the original look, logo and behaviour while using native Android screens and offline-first data handling.
+Dolirest is an Android client for **Dolibarr ERP/CRM**, built with Jetpack Compose and offline-first data handling.
 
 ## Features
 
-- HTTPS workspace connection (plain HTTP only for `localhost`/`10.0.2.2` in debug builds), API key and PIN
+- HTTPS workspace connection, API key and PIN
   stored encrypted with the Android Keystore; PIN and optional fingerprint/face unlock; 60 s background auto-lock.
 - Offline-first cache with an initial full sync and per-screen pull-to-refresh. Later automatic syncs fetch
   changed clients and invoices, plus payments from the current and previous calendar months. Date filters
@@ -57,13 +56,38 @@ remain at the root as the application shell. Tests follow the same feature direc
 The directories share the existing `za.co.smbi.dolirest` Kotlin package; this is a file organization,
 not a Clean Architecture dependency boundary.
 
+## Connect to Dolibarr
+
+Before connecting Dolirest:
+
+1. Sign in to your Dolibarr instance as an administrator.
+2. Enable the **API REST** module in **Home > Setup > Modules/Applications**.
+3. Open your Dolibarr user profile, create or copy an API key, and ensure the user has permission
+   to access the data and actions you want to use in Dolirest.
+4. Open Dolirest and enter the Dolibarr domain, API key, and a new app PIN.
+   Enter the domain only, without `https://`, a path, or `/api/index.php`
+   (for example, `crm.example.com` or `crm.example.com:8443`). Dolirest adds the API path
+   and uses HTTPS automatically.
+5. Tap **Connect securely**. Dolirest checks the instance before saving the connection and then
+   performs its initial data sync. Keep the API key private.
+
+If the connection fails, verify that the domain is reachable from the device, the API REST module
+is enabled, the API key is correct, and the Dolibarr user has the required permissions.
+
 ## Build
 
-Open this directory in Android Studio, or run `./gradlew :app:assembleDebug` with a suitable JDK and Android SDK.
-Run unit tests with `./gradlew :app:testDebugUnitTest`. To build and test together:
-`./gradlew --no-configuration-cache :app:testDebugUnitTest :app:assembleDebug`.
+Open this directory in Android Studio, or run `./gradlew :app:assembleRelease` with a suitable JDK and Android SDK.
+Run unit tests with `./gradlew test`. To build and test together:
+`./gradlew --no-configuration-cache test :app:assembleRelease`.
 
 ## Releases
 
-Create a GitHub Release with a version tag such as `v2.1`, attach the signed release APK, and publish it.
+The current release is **2.02**. Create a GitHub Release with the version tag `v2.02`, attach the signed
+release APK, and publish it.
 The app compares the tag with its installed version and uses the first `.apk` release asset for updates.
+
+## License
+
+Copyright (c) 2026 Dolirest contributors.
+
+Dolirest is released under the [MIT License](https://opensource.org/license/mit/).

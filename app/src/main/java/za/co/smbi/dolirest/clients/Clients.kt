@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -61,9 +63,10 @@ fun ClientList(cache: OfflineCache, refresh: Int, refreshing: Boolean, showState
     var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var states by remember { mutableStateOf<List<StateOption>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
-    var search by remember { mutableStateOf("") }
-    var stateId by remember { mutableStateOf("") }
-    var party by remember { mutableStateOf(PartyFilter.Customers) }
+    var search by rememberSaveable { mutableStateOf("") }
+    var stateId by rememberSaveable { mutableStateOf("") }
+    var party by rememberSaveable { mutableStateOf(PartyFilter.Customers) }
+    val listState = rememberLazyListState()
     LaunchedEffect(cache, refresh) {
         withContext(Dispatchers.IO) {
             rows = cache.readRows("thirdparties") ?: emptyList()
@@ -128,7 +131,7 @@ fun ClientList(cache: OfflineCache, refresh: Int, refreshing: Boolean, showState
                     Text("No clients found", fontWeight = FontWeight.Bold)
                     Text("Sync to refresh your saved clients.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                else -> LazyColumn(contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 88.dp),
+                else -> LazyColumn(state = listState, contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 88.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(visible, key = { it.optString("id").ifEmpty { it.hashCode().toString() } }) { row ->
                         val name = clientName(row)

@@ -88,8 +88,17 @@ fun clientAddress(row: JSONObject): String =
 
 fun clientField(row: JSONObject, vararg keys: String): String = row.str(*keys)
 
-fun invoicesForClient(invoices: List<JSONObject>, id: String): List<JSONObject> =
-    if (id.isBlank()) emptyList() else invoices.filter { it.str("socid") == id.trim() }
+private fun relatedPartyId(row: JSONObject): String =
+    row.str("socid", "fk_soc", "thirdparty_id", "fk_thirdparty", "thirdparty", "socid_id")
+
+private fun normalizedId(value: String): String =
+    value.trim().toLongOrNull()?.toString() ?: value.trim()
+
+fun invoicesForClient(invoices: List<JSONObject>, id: String): List<JSONObject> {
+    val wanted = normalizedId(id)
+    if (wanted.isBlank()) return emptyList()
+    return invoices.filter { normalizedId(relatedPartyId(it)) == wanted }
+}
 
 fun quotationStatusLabel(row: JSONObject): String = when (row.str("status", "statut", "fk_statut")) {
     "0" -> "Draft"

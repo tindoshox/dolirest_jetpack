@@ -5,6 +5,7 @@ import za.co.smbi.dolirest.dashboard.invoiceStatus
 import za.co.smbi.dolirest.dashboard.invoiceStatusLabel
 import za.co.smbi.dolirest.dashboard.isOverdue
 import za.co.smbi.dolirest.dashboard.toMillis
+import za.co.smbi.dolirest.clients.isSupplier
 import za.co.smbi.dolirest.payments.totalPaymentAmount
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -24,9 +25,13 @@ enum class InvoiceSort(val label: String) {
     ClientName("Client Name"),
 }
 
+fun isSupplierInvoice(row: JSONObject): Boolean = row.optString("invoice_source") == "supplier"
+
 /** Adds the client's name, address and town to each invoice, like the original repository does. */
 fun withCustomerNames(invoices: List<JSONObject>, clients: List<JSONObject>): List<JSONObject> {
-    val byId = clients.associateBy { it.txt("id") }
+    val byId = clients.flatMap { client ->
+        listOf(client.txt("id"), client.txt("rowid")).filter { it.isNotEmpty() }.map { it to client }
+    }.toMap()
     return invoices.map { invoice ->
         val client = byId[invoice.txt("socid")] ?: return@map invoice
         JSONObject(invoice.toString()).apply {
@@ -34,6 +39,7 @@ fun withCustomerNames(invoices: List<JSONObject>, clients: List<JSONObject>): Li
             put("thirdparty_address", client.txt("address"))
             put("thirdparty_town", client.txt("town", "city"))
             put("thirdparty_phone", client.txt("phone", "tel", "phone_mobile", "mobile", "mobile_phone"))
+            put("invoice_source", if (isSupplier(client)) "supplier" else "customer")
         }
     }
 }
